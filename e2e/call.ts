@@ -142,6 +142,9 @@ try {
   await bob.keyboard.press('Escape');
   await bob.locator('.menu').waitFor({ state: 'detached' });
   await alices.click({ button: 'right' });
+  await bob.getByRole('heading', { name: 'People' }).click(); // Clicking elsewhere closes it.
+  await bob.locator('.menu').waitFor({ state: 'detached' });
+  await alices.click({ button: 'right' });
   await bob.keyboard.press('ArrowDown');
   await bob.keyboard.press('ArrowUp');
   await bob.keyboard.press('Enter');
