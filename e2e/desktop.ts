@@ -101,6 +101,7 @@ try {
 
   step('it can start with the computer');
   await button(bob, 'Settings').click();
+  await bob.getByText(/^M5R app on /).waitFor();
   await button(bob, 'App settings').click();
   await bob.getByLabel(/Start M5R when/).check();
   await button(bob, 'Save').click();

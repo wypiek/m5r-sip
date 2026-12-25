@@ -49,6 +49,8 @@ function openLink(args) {
 // --- The window
 
 function createWindow(hidden) {
+  // Settings lists this device by it.
+  app.userAgentFallback = app.userAgentFallback.replace(/ \S+(?= Chrome\/)/, ` M5R-Desktop/${app.getVersion()}`).replace(/ Electron\/\S+/, '');
   win = new BrowserWindow({
     width: 1100, height: 760, minWidth: 360, minHeight: 480,
     show: false,
