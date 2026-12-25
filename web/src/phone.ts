@@ -21,7 +21,22 @@ export type PhoneState = {
   muted: boolean;
   /** Our own camera, while it is on. */
   camera: MediaStream | null;
+  /** The front camera, whose picture is shown mirrored. */
+  selfie: boolean;
+  /** Chosen devices, by id. Missing means the system's default. */
+  devices: Devices;
 };
+
+export type DeviceKind = 'mic' | 'camera' | 'speaker';
+type Devices = Partial<Record<DeviceKind, string>>;
+const SAVED = 'm5r-devices';
+function savedDevices(): Devices {
+  try {
+    return JSON.parse(localStorage.getItem(SAVED) ?? '{}') as Devices;
+  } catch {
+    return {};
+  }
+}
 
 type Ringing = { callId: string; peer: string; video: boolean };
 
@@ -31,18 +46,21 @@ function mediaProblem(err: unknown): OverReason {
   return name === 'NotFoundError' ? 'mic-missing' : 'no-media';
 }
 
-const camera = () => navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' } });
-
-/** Microphone, plus the camera if wanted and available. */
-async function capture(video: boolean) {
-  const audio = (await navigator.mediaDevices.getUserMedia({ audio: true })).getAudioTracks()[0]!;
-  const cam = video ? await camera().catch(() => null) : null;
-  return { audio, cam };
-}
+const size = { width: { ideal: 1280 }, height: { ideal: 720 } };
+/** "ideal" everywhere: a device that was unplugged falls back to another one. */
+const camera = (devices: Devices, selfie: boolean) => navigator.mediaDevices.getUserMedia({
+  video: { ...size, ...(devices.camera ? { deviceId: { ideal: devices.camera } } : { facingMode: { ideal: selfie ? 'user' : 'environment' } }) },
+});
+const microphone = async (devices: Devices) =>
+  (await navigator.mediaDevices.getUserMedia({ audio: devices.mic ? { deviceId: { ideal: devices.mic } } : true })).getAudioTracks()[0]!;
 
 /** Everything about being on the phone, outside React. Subscribe with `useSyncExternalStore`. */
 export class Phone {
-  state: PhoneState = { online: false, call: { phase: 'idle' }, muted: false, camera: null };
+  state: PhoneState = { online: false, call: { phase: 'idle' }, muted: false, camera: null, selfie: true, devices: savedDevices() };
+  /** Everything that is not about calls. */
+  onEvent: (msg: ServerMessage) => void = () => {};
+  /** The service worker shows notifications, so the page should not. */
+  pushOn = false;
   onChanged: () => void = () => {};
   /** The server will not have us; the caller should check whether we are still signed in. */
   onTrouble: () => void = () => {};
@@ -73,7 +91,10 @@ export class Phone {
     addEventListener('beforeunload', (e) => {
       if (this.state.call.phase === 'live') e.preventDefault();
     });
-    document.addEventListener('visibilitychange', () => this.#keepAwake());
+    document.addEventListener('visibilitychange', () => {
+      void this.#keepAwake();
+      this.#sendVisible();
+    });
   }
 
   subscribe = (fn: () => void) => {
@@ -142,7 +163,7 @@ export class Phone {
       await peer.setVideo(null);
       return true;
     }
-    const cam = await camera().catch(() => null);
+    const cam = await camera(this.state.devices, this.state.selfie).catch(() => null);
     if (!cam) return false;
     // The call may have ended, or another click got here first.
     if (this.#peer !== peer || this.state.camera) {
@@ -154,13 +175,37 @@ export class Phone {
     return true;
   }
 
+  /** Switch between the front and back camera of a phone. */
+  async flipCamera() {
+    const { camera: _, ...devices } = this.state.devices;
+    this.#set({ selfie: !this.state.selfie, devices });
+    await this.#reopenCamera();
+  }
+
+  /** `id` is empty for the system's default. */
+  async chooseDevice(kind: DeviceKind, id: string) {
+    const devices = { ...this.state.devices, [kind]: id || undefined };
+    localStorage.setItem(SAVED, JSON.stringify(devices));
+    this.#set({ devices });
+    if (kind === 'camera') await this.#reopenCamera();
+    if (kind === 'mic' && this.#mic) await this.#swapMic(this.#mic);
+  }
+
+  safetyCode() {
+    return this.#peer?.safetyCode() ?? Promise.resolve(null);
+  }
+
   // --- Server messages --------------------------------------------------------------
 
   #onMessage(msg: ServerMessage) {
     const { call } = this.state;
     switch (msg.t) {
       case 'hello':
-        return this.#onHello();
+        this.#onHello();
+        return this.onEvent(msg);
+      case 'message':
+      case 'chats':
+        return this.onEvent(msg);
       case 'changed':
         return this.onChanged();
       case 'incoming':
@@ -203,6 +248,11 @@ export class Phone {
     }
   }
 
+  /** Lets the server skip notifications for a device someone is looking at. */
+  #sendVisible() {
+    if (this.#socket.ready) this.#socket.send({ t: 'visible', visible: !document.hidden });
+  }
+
   #onHello() {
     const { call } = this.state;
     // If it is still ringing, the server is about to tell us again.
@@ -221,6 +271,7 @@ export class Phone {
       this.#socket.send(msg);
     }
     this.#set({ online: true });
+    this.#sendVisible();
   }
 
   #send(msg: ClientMessage) {
@@ -232,7 +283,8 @@ export class Phone {
 
   async #capture(video: boolean, stillWanted: () => boolean) {
     try {
-      const { audio, cam } = await capture(video);
+      const audio = await microphone(this.state.devices);
+      const cam = video ? await camera(this.state.devices, this.state.selfie).catch(() => null) : null;
       if (!stillWanted()) {
         audio.stop();
         cam?.getTracks().forEach((t) => t.stop());
@@ -251,13 +303,28 @@ export class Phone {
     this.#mic = track;
     track.enabled = !this.state.muted;
     // Unplugged mid-call: move to whatever microphone is left.
-    track.onended = async () => {
-      const next = await capture(false).catch(() => null);
-      if (!next) return;
-      if (this.#mic !== track) return next.audio.stop();
-      this.#useMic(next.audio);
-      await this.#peer?.setAudio(next.audio);
-    };
+    track.onended = () => this.#swapMic(track);
+  }
+
+  async #swapMic(old: MediaStreamTrack) {
+    const next = await microphone(this.state.devices).catch(() => null);
+    if (!next) return;
+    if (this.#mic !== old) return next.stop();
+    old.onended = null;
+    old.stop();
+    this.#useMic(next);
+    await this.#peer?.setAudio(next);
+  }
+
+  async #reopenCamera() {
+    const peer = this.#peer;
+    if (!this.state.camera || !peer) return;
+    // Phones can't have both cameras open at once.
+    this.#stopCamera();
+    const cam = await camera(this.state.devices, this.state.selfie).catch(() => null);
+    if (this.#peer !== peer || this.state.camera) return cam?.getTracks().forEach((t) => t.stop());
+    this.#set({ camera: cam });
+    await peer.setVideo(cam?.getVideoTracks()[0] ?? null);
   }
 
   #goLive(msg: Extract<ServerMessage, { t: 'accepted' }>) {
@@ -307,7 +374,7 @@ export class Phone {
     this.#stopCamera();
     void this.#wakeLock?.release().catch(() => {});
     this.#wakeLock = null;
-    this.#set({ muted: false });
+    this.#set({ muted: false, selfie: true });
   }
 
   #end(reason: OverReason) {
@@ -317,7 +384,7 @@ export class Phone {
     // Nothing worth reporting: someone else's ringing just stopped.
     if (call.phase === 'incoming') return this.#dismiss();
     this.#setCall({ phase: 'over', peer: call.peer, reason });
-    if (call.phase === 'live') play('over');
+    if (call.phase === 'live' || (call.phase === 'outgoing' && call.callId)) play('over');
     const quick = reason === 'ended' || reason === 'cancelled' || reason === 'answered-elsewhere';
     this.#overTimer = window.setTimeout(() => this.#dismiss(), quick ? 1200 : 6000);
   }
@@ -331,9 +398,9 @@ export class Phone {
     const { callId, peer, video } = this.#ringing!;
     this.#setCall({ phase: 'incoming', callId, peer, video });
     play('ring');
-    if (document.hidden && 'Notification' in window && Notification.permission === 'granted') {
+    if (document.hidden && !this.pushOn && 'Notification' in window && Notification.permission === 'granted') {
       try {
-        const note = new Notification(`${peer} is calling`, { tag: callId, icon: '/icon.svg', requireInteraction: true });
+        const note = new Notification(`${peer} is calling`, { tag: callId, icon: '/icon-192.png', requireInteraction: true });
         note.onclick = () => window.focus();
         const off = this.subscribe(() => {
           if (this.state.call.phase === 'incoming') return;

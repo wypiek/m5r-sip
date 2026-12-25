@@ -3,6 +3,7 @@ import type { Claim } from '../../server/src/protocol.ts';
 import { api, ApiError } from './api.ts';
 import { DomainField } from './FitDomain.tsx';
 import { CopyRow, useDisplaySize } from './ui.tsx';
+import { Logo } from './Logo.tsx';
 
 const SAVED = 'm5r-claim';
 const CHECK_EVERY = 10_000;
@@ -17,7 +18,7 @@ function savedClaim(): Claim | null {
   }
 }
 
-export function SignIn({ onDone }: { onDone(): void }) {
+export function SignIn({ onDone, calling }: { onDone(): void; calling: string }) {
   const [claim, setClaim] = useState(savedClaim);
   const [linking, setLinking] = useState(false);
 
@@ -33,20 +34,23 @@ export function SignIn({ onDone }: { onDone(): void }) {
 
   return (
     <div className="page sign-in">
-      <header className="bar"><span className="logo">M5R</span></header>
+      <header className="bar"><Logo /></header>
       {claim ? (
         <Prove claim={claim} onDone={done} onBack={() => keep(null)} />
       ) : linking ? (
         <Link onDone={done} onBack={() => setLinking(false)} />
       ) : (
-        <Choose onClaim={keep} onLink={() => setLinking(true)} />
+        <Choose onClaim={keep} onLink={() => setLinking(true)} calling={calling} />
       )}
     </div>
   );
 }
 
-function Choose({ onClaim, onLink }: { onClaim(c: Claim): void; onLink(): void }) {
+function Choose({ onClaim, onLink, calling }: { onClaim(c: Claim): void; onLink(): void; calling: string }) {
   const [domain, setDomain] = useState('');
+  const [invite, setInvite] = useState(() => new URLSearchParams(location.search).get('invite') ?? '');
+  const [inviteOnly, setInviteOnly] = useState(false);
+  useEffect(() => void api.info().then((i) => setInviteOnly(i.inviteOnly), () => {}), []);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const size = useDisplaySize();
@@ -57,7 +61,7 @@ function Choose({ onClaim, onLink }: { onClaim(c: Claim): void; onLink(): void }
     setBusy(true);
     setError('');
     try {
-      onClaim(await api.claim(domain));
+      onClaim(await api.claim(domain, invite || undefined));
     } catch (err) {
       setError((err as Error).message);
       setBusy(false);
@@ -67,8 +71,16 @@ function Choose({ onClaim, onLink }: { onClaim(c: Claim): void; onLink(): void }
   return (
     <main className="hero">
       <form onSubmit={submit}>
+        {calling && <p className="lead">To reach <b>{calling}</b>, sign in with a domain of your own.</p>}
         <h1 className="ask">Which domain should people call you on?</h1>
         <DomainField label="Your domain" value={domain} onChange={setDomain} max={size} autoFocus />
+        {inviteOnly && (
+          <label className="field">
+            Invite code
+            <input value={invite} onChange={(e) => setInvite(e.target.value.toUpperCase())} autoComplete="off" spellCheck={false} maxLength={20} />
+            <small>This server is invite-only. If your domain is already on it, leave this empty.</small>
+          </label>
+        )}
         {error && <p className="problem" role="alert">{error}</p>}
         <div className="actions">
           <button className="button main" disabled={busy || !domain}>Use this domain</button>
@@ -76,7 +88,7 @@ function Choose({ onClaim, onLink }: { onClaim(c: Claim): void; onLink(): void }
         </div>
       </form>
       <p className="note">
-        Any domain or subdomain you can add a DNS record to will work. It becomes your number for voice and video calls.
+        Any domain or subdomain you can add a DNS record to will work. It becomes your number for calls and messages.
         Your website and email on it are not affected.
       </p>
     </main>
@@ -129,7 +141,7 @@ function Prove({ claim, onDone, onBack }: { claim: Claim; onDone(): void; onBack
       </p>
       {claim.taken && (
         <p className="warning">
-          {claim.domain} is already on M5R. Verifying it here signs out its other devices and erases its contacts and call history.
+          {claim.domain} is already on M5R. Verifying it here signs out its other devices and erases its contacts, chats and call history.
           If you are still signed in somewhere, get a sign-in code from Settings on that device instead.
         </p>
       )}

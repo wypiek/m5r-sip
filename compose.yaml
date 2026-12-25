@@ -8,9 +8,12 @@ services:
     # Only Caddy on this machine can reach it.
     ports: ["127.0.0.1:29828:29828"]
     environment:
-      PUBLIC_ORIGIN: https://${M5R_HOST:-m5r.twitter.democrat}
-      TURN_URLS: turn:${M5R_HOST:-m5r.twitter.democrat}:3478?transport=udp,turn:${M5R_HOST:-m5r.twitter.democrat}:3478?transport=tcp
+      PUBLIC_ORIGIN: https://${M5R_HOST:-twitter.democrat}
+      TURN_URLS: turn:${M5R_HOST:-twitter.democrat}:3478?transport=udp,turn:${M5R_HOST:-twitter.democrat}:3478?transport=tcp
       TURN_SECRET: ${TURN_SECRET:?Run ./setup.sh first}
+      ADMIN_DOMAINS: ${ADMIN_DOMAINS:-}
+      FILE_MAX_MB: ${FILE_MAX_MB:-25}
+      FILE_QUOTA_MB: ${FILE_QUOTA_MB:-1000}
       DNS_SERVERS: ${DNS_SERVERS:-1.1.1.1,8.8.8.8,9.9.9.9}
     volumes: ["data:/data"]
     read_only: true
@@ -25,7 +28,7 @@ services:
     # Relaying needs a whole range of ports; publishing those through Docker's proxy is slow.
     network_mode: host
     command:
-      - --realm=${M5R_HOST:-m5r.twitter.democrat}
+      - --realm=${M5R_HOST:-twitter.democrat}
       - --listening-port=3478
       - --min-port=49152
       - --max-port=49407

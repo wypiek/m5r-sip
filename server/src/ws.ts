@@ -31,6 +31,8 @@ export function parseMessage(raw: string): ClientMessage | null {
       return id(m.callId) ? { t: m.t, callId: m.callId } : null;
     case 'signal':
       return id(m.callId) && typeof m.data === 'object' && m.data !== null ? { t: 'signal', callId: m.callId, data: m.data } : null;
+    case 'visible':
+      return { t: 'visible', visible: m.visible === true };
     case 'pong':
       return { t: 'pong' };
     default:
@@ -56,6 +58,7 @@ export function attachWebSocket(server: Server, { origin, cookieName, store, hub
   function serve(ws: WebSocket, session: Session) {
     const conn: Conn = {
       session,
+      visible: false, // the client says so right after connecting
       send(msg) {
         if (ws.readyState !== ws.OPEN) return;
         if (ws.bufferedAmount > MAX_BUFFERED) return ws.terminate();

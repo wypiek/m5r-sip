@@ -3,8 +3,12 @@ import assert from 'node:assert/strict';
 import { createSocket } from 'node:dgram';
 import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { WebSocket } from 'ws';
 import { buildApp, type AppOptions } from '../src/app.ts';
+import type { Config } from '../src/config.ts';
 import type { Claim, ClientMessage, Me, ServerMessage } from '../src/protocol.ts';
 
 export const ORIGIN = 'https://m5r.test';
@@ -33,12 +37,14 @@ export async function fakeDns(port = 0, host = '127.0.0.1') {
   return { address: `127.0.0.1:${socket.address().port}`, txt, state, close: () => socket.close() };
 }
 
-export async function startServer(opts: AppOptions = {}, dnsCount = 1) {
+export async function startServer(opts: AppOptions = {}, dnsCount = 1, overrides: Partial<Config> = {}) {
+  const dataDir = overrides.dataDir ?? mkdtempSync(join(tmpdir(), 'm5r-test-'));
   const dns = await Promise.all(Array.from({ length: dnsCount }, () => fakeDns()));
   const built = await buildApp(
     {
-      port: 0, host: '127.0.0.1', publicOrigin: ORIGIN, dbPath: ':memory:', webRoot: '/nonexistent',
+      port: 0, host: '127.0.0.1', publicOrigin: ORIGIN, dataDir, webRoot: '/nonexistent',
       dnsServers: dns.map((d) => d.address), turnUrls: ['turn:turn.test:3478'], turnSecret: 'x'.repeat(32),
+      adminDomains: [], fileMaxMb: 1, fileQuotaMb: 2, ...overrides,
     },
     opts,
   );
@@ -51,6 +57,7 @@ export async function startServer(opts: AppOptions = {}, dnsCount = 1) {
     ...built,
     base,
     port,
+    dataDir,
     dns: dns[0]!,
     allDns: dns,
     device: () => new Device(base, `10.0.0.${++ip}`),
@@ -65,6 +72,7 @@ export async function startServer(opts: AppOptions = {}, dnsCount = 1) {
     async stop() {
       await built.app.close();
       for (const d of dns) d.close();
+      if (!overrides.dataDir) rmSync(dataDir, { recursive: true });
     },
   };
   return server;
@@ -108,6 +116,14 @@ export class Device {
     assert.equal(res.status, 200);
     return res.body;
   }
+  async upload(name: string, type: string, bytes: string | Buffer) {
+    const res = await fetch(`${this.base}/api/files?${new URLSearchParams({ name, type })}`, {
+      method: 'POST',
+      headers: { origin: ORIGIN, cookie: this.cookie, 'content-type': 'application/octet-stream' },
+      body: typeof bytes === 'string' ? bytes : new Uint8Array(bytes),
+    });
+    return { status: res.status, body: await res.json() as any };
+  }
   async connect() {
     const sock = new Socket(this.base, this.cookie);
     await sock.next('hello');
@@ -128,7 +144,7 @@ export class Socket {
     this.ws.on('message', (raw) => {
       const msg = JSON.parse(raw.toString()) as ServerMessage;
       if (msg.t === 'ping') return this.send({ t: 'pong' });
-      if (msg.t === 'changed') return;
+      if (msg.t === 'changed' || msg.t === 'chats') return;
       this.inbox.push(msg);
       this.#wake?.();
     });

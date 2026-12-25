@@ -1,5 +1,8 @@
-import { Check, Copy } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { Check, Copy, X } from 'lucide-react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+
+/** Run a change, reload, and report a problem. Resolves to whether it worked. */
+export type Act = (work: Promise<unknown>) => Promise<boolean>;
 
 /** The size of the one big domain on the screen. */
 export function useDisplaySize() {
@@ -30,4 +33,44 @@ export function CopyRow({ label, value }: { label: string; value: string }) {
       </button>
     </div>
   );
+}
+
+/** A panel from the side, over the page. */
+export function Panel({ title, onClose, children }: { title: string; onClose(): void; children: ReactNode }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    // Strict mode runs this twice in development.
+    if (!dialog.current!.open) dialog.current!.showModal();
+  }, []);
+  return (
+    <dialog ref={dialog} className="panel" onClose={onClose} aria-labelledby="panel-title">
+      <header>
+        <h2 id="panel-title">{title}</h2>
+        <button className="icon-button" onClick={() => dialog.current!.close()} aria-label="Close"><X size={22} /></button>
+      </header>
+      {children}
+    </dialog>
+  );
+}
+
+export const shareUrl = (domain: string) => `${location.origin}/@${domain}`;
+
+/** Offer the system's share sheet on phones, copy elsewhere. */
+export function ShareButton({ domain }: { domain: string }) {
+  const [copied, setCopied] = useState(false);
+  const share = async () => {
+    const url = shareUrl(domain);
+    if (navigator.share && matchMedia('(pointer: coarse)').matches) return navigator.share({ url }).catch(() => {});
+    await navigator.clipboard.writeText(url).then(() => setCopied(true), () => {});
+    setTimeout(() => setCopied(false), 1500);
+  };
+  return <button className="text-button" onClick={share}>{copied ? 'Link copied' : 'Share my link'}</button>;
+}
+
+export function when(ms: number) {
+  const date = new Date(ms);
+  const now = new Date();
+  if (date.toDateString() === now.toDateString()) return date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const recent = now.getTime() - ms < 6 * 86_400_000;
+  return date.toLocaleDateString([], recent ? { weekday: 'short' } : { day: 'numeric', month: 'short' });
 }
