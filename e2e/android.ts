@@ -51,7 +51,7 @@ const gone = (text: string) => until(`no notification "${text}"`, () => !notes()
 async function onScreen(text: string) {
   const bounds = await until(`"${text}" on the screen`, () => {
     try {
-      sh('uiautomator dump /sdcard/ui.xml');
+      sh('uiautomator dump --windows /sdcard/ui.xml'); // Notifications pop up in a window of their own.
     } catch {
       return null; // The screen was still moving.
     }
@@ -131,8 +131,9 @@ try {
   await alice.getByLabel('Domain to call').fill(B);
   await button(alice, 'Call').click();
   await noted('Incoming call');
-  await onScreen('Decline'); // Pops up by itself.
+  await wait(1000);
   photo('ringing');
+  await onScreen('Decline'); // Pops up by itself.
   await tap('Answer');
   await alice.locator('.call-screen.live').waitFor();
   await flowing(alice, 'audio');
@@ -222,6 +223,7 @@ try {
   assert.deepEqual(errors, [], 'errors in the browser console');
 } catch (err) {
   photo('failed');
+  console.log(sh('cat /sdcard/ui.xml 2>/dev/null || true').replace(/<node[^>]*?text="([^"]*)"[^>]*?content-desc="([^"]*)"[^>]*>/g, ' $1|$2').replace(/<\/node>/g, '').slice(0, 3000));
   console.log(notes());
   console.log(sh(`logcat -d -t 3000 | grep -E 'M5R|AndroidRuntime|uk.m5r' | tail -60 || true`));
   throw err;
