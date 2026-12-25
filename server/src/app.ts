@@ -10,6 +10,7 @@ import { Hub, type HubOptions } from './hub.ts';
 import type { Claim, ClaimCheck, DnsRecord, Me } from './protocol.ts';
 import { RELEASE_AFTER, SESSION_TTL, type Session, Store } from './store.ts';
 import { iceServers } from './turn.ts';
+import { registerPages } from './pages.ts';
 import { attachWebSocket } from './ws.ts';
 
 export type AppOptions = Pick<HubOptions, 'ringMs' | 'graceMs'> & { logger?: boolean };
@@ -182,10 +183,12 @@ export async function buildApp(cfg: Config, opts: AppOptions = {}) {
 
   // --- Web client ---------------------------------------------------------------------
 
+  registerPages(app, cfg.webRoot, cfg.publicOrigin);
   if (existsSync(cfg.webRoot)) {
     await app.register(fastifyStatic, {
       root: cfg.webRoot,
       cacheControl: false,
+      index: false,
       setHeaders: (res, path) => {
         // Vite puts a content hash in everything under assets/.
         res.header('cache-control', path.includes('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache');
