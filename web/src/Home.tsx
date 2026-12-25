@@ -7,7 +7,7 @@ import type { Phone } from './phone.ts';
 import { go } from './router.ts';
 import { ShareButton, useDisplaySize, when, type Act } from './ui.tsx';
 
-const OUTCOME: Record<HistoryEntry['outcome'], string> = {
+export const OUTCOME: Record<HistoryEntry['outcome'], string> = {
   answered: '', missed: 'Missed', declined: 'Declined', cancelled: 'Cancelled',
   'no-answer': 'No answer', busy: 'Busy', unavailable: 'Unavailable',
 };

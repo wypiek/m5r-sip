@@ -73,8 +73,8 @@ export function ChatsView({ path, phone, ...common }: Common & { path: string; p
   );
 }
 
-const sameDay = (a: number, b: number) => new Date(a).toDateString() === new Date(b).toDateString();
-const dayName = (ms: number) => {
+export const sameDay = (a: number, b: number) => new Date(a).toDateString() === new Date(b).toDateString();
+export const dayName = (ms: number) => {
   const days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(ms).setHours(0, 0, 0, 0)) / 86_400_000);
   if (days < 2) return days ? 'Yesterday' : 'Today';
   return new Date(ms).toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long', ...(days > 300 ? { year: 'numeric' } : {}) });

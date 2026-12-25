@@ -29,7 +29,9 @@ Microsoft or Apple certificate.
 The apps start with `twitter.democrat`. To use another M5R server, open **App settings**. They show the page from
 the server, so updating the server updates what you see in them too.
 
-**On a computer**, closing the window leaves M5R running next to the clock, so that you can be called. On Windows and
+**On a computer**, closing the window leaves M5R running next to the clock, so that you can be called. Calls then show up
+on a small card that floats above your other windows. You can type a domain without clicking anywhere first, right-click
+people for more, and switch pages with Ctrl+1, 2 and 3. On Windows and
 with the AppImage, updates install by themselves. On macOS and with the `.deb`, M5R tells you when there is one.
 
 **On Android**, M5R keeps a connection to your server open instead of using Google's push service. That is what the

@@ -8,9 +8,10 @@ import { Admin } from './Admin.tsx';
 import { Chats } from './chats.ts';
 import { ChatsView, summary, titleOf } from './ChatsView.tsx';
 import { Home } from './Home.tsx';
-import { onNative, tellNative } from './native.ts';
+import { nativeApp, onNative, tellNative } from './native.ts';
 import { renewPush } from './notifications.ts';
 import { Phone } from './phone.ts';
+import { Desk, DeskSignIn } from './desk/Desk.tsx';
 import { go, usePath } from './router.ts';
 import { Shell } from './Shell.tsx';
 import { SignIn } from './SignIn.tsx';
@@ -92,6 +93,7 @@ function App() {
   useEffect(() => onNative((msg) => {
     if (msg.t === 'answer') phone.answerCall(msg.callId);
     if (msg.t === 'hangup') phone.hangup();
+    if (msg.t === 'mute') phone.toggleMute();
     if (msg.t !== 'open') return;
     const person = /^\/@([^/]+)$/.exec(msg.path)?.[1];
     if (person) setQuery(decodeURIComponent(person));
@@ -108,9 +110,14 @@ function App() {
   const video = 'video' in call ? call.video : call.phase === 'live' && (call.remoteVideo || !!state.camera);
   const dark = call.phase === 'live' && call.remoteVideo;
   const peerName = nameOf(peer);
+  const card = nativeApp === 'desktop' ? { muted: state.muted, since: call.phase === 'live' ? call.since : null } : {};
   useEffect(() => {
-    tellNative({ t: 'call', phase, callId, peer, name: peerName, video, dark });
-  }, [phase, callId, peer, peerName, video, dark]);
+    tellNative({ t: 'call', phase, callId, peer, name: peerName, video, dark, ...card });
+  }, [phase, callId, peer, peerName, video, dark, card.muted, card.since]);
+  useEffect(() => {
+    // Open panels lie on top of everything, and nobody could answer.
+    if (phase !== 'idle') document.querySelectorAll<HTMLDialogElement>('dialog[open]').forEach((d) => d.close());
+  }, [phase === 'idle']);
   useEffect(() => {
     chats.onNews = (message) => {
       const chat = chats.find(message.chatId);
@@ -130,6 +137,15 @@ function App() {
     }
   }, [refresh]);
 
+  if (nativeApp === 'desktop') {
+    return (
+      <>
+        {me === null && <DeskSignIn><SignIn onDone={() => void act(Promise.resolve())} calling={linked} /></DeskSignIn>}
+        {me && <Desk {...{ me, phone, chats, state, chatState, unread, path, act, nameOf, query, setQuery }} />}
+        {problem && <p className="toast" role="alert">{problem}</p>}
+      </>
+    );
+  }
   return (
     <>
       {me === null && <SignIn onDone={() => void act(Promise.resolve())} calling={linked} />}

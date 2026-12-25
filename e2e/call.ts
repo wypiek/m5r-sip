@@ -54,6 +54,7 @@ try {
   step('video call: ring, answer, picture and sound both ways');
   await alice.getByLabel('Domain to call').fill(B);
   await shot(alice, 'home-empty');
+  await button(bob, 'Settings').click(); // Must not be in the way of the call.
   await button(alice, 'Video call').click();
   await status(alice).getByText('Ringing').waitFor();
   await bob.getByText('Incoming video call').waitFor();

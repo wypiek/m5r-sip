@@ -7,7 +7,7 @@ export type Act = (work: Promise<unknown>) => Promise<boolean>;
 
 /** The size of the one big domain on the screen. */
 export function useDisplaySize() {
-  const read = () => Math.round(Math.min(148, Math.max(56, innerWidth * 0.13), innerHeight * 0.24));
+  const read = () => nativeApp === 'desktop' ? 72 : Math.round(Math.min(148, Math.max(56, innerWidth * 0.13), innerHeight * 0.24));
   const [size, setSize] = useState(read);
   useEffect(() => {
     const update = () => setSize(read());
@@ -36,8 +36,26 @@ export function CopyRow({ label, value }: { label: string; value: string }) {
   );
 }
 
-/** A panel from the side, over the page. */
-export function Panel({ title, onClose, children }: { title: string; onClose(): void; children: ReactNode }) {
+type PanelProps = { title: string; onClose(): void; children: ReactNode };
+
+/** A panel from the side, over the page. In the desktop app it is a page of the book instead. */
+export const Panel = nativeApp === 'desktop' ? Leaf : SidePanel;
+
+function Leaf({ title, onClose, children }: PanelProps) {
+  const leaf = useRef<HTMLElement>(null);
+  useEffect(() => leaf.current!.focus(), []);
+  return (
+    <section ref={leaf} className="panel" tabIndex={-1} aria-labelledby="panel-title" onKeyDown={(e) => e.key === 'Escape' && onClose()}>
+      <header>
+        <h2 id="panel-title">{title}</h2>
+        <button className="icon-button" onClick={onClose} aria-label="Close"><X size={20} /></button>
+      </header>
+      {children}
+    </section>
+  );
+}
+
+function SidePanel({ title, onClose, children }: PanelProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     // Strict mode runs this twice in development.

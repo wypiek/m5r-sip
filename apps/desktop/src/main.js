@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, Notification, powerSaveBlocker, session, shell, systemPreferences, Tray } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, net, Notification, powerSaveBlocker, screen, session, shell, systemPreferences, Tray } from 'electron';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { save, serverOrigin, settings, startAtLogin, startsAtLogin } from './settings.js';
@@ -7,6 +7,10 @@ import { update, watchForUpdates } from './updates.js';
 const mac = process.platform === 'darwin';
 const asset = (name) => join(import.meta.dirname, '../assets', name);
 const SETUP = pathToFileURL(join(import.meta.dirname, 'setup.html')).href;
+const CARD_PAGE = pathToFileURL(join(import.meta.dirname, 'card.html')).href;
+const CARD = { width: 348, height: 132 };
+/** The telephone's body. `--body` in web/src/desk/desk.css. */
+const BLACK = '#0b0d08';
 
 // Hidden windows normally get slowed down, and a phone in the tray is hidden most of the time.
 app.commandLine.appendSwitch('disable-background-timer-throttling');
@@ -22,8 +26,6 @@ let ready = false;
 let waiting = [];
 let unread = 0;
 let call = { phase: 'idle' };
-let ringingNote = null;
-let raisedForCall = false;
 let awake = null;
 
 // --- One copy at a time. Opening M5R again shows the one that is running.
@@ -52,11 +54,14 @@ function createWindow(hidden) {
   // Settings lists this device by it.
   app.userAgentFallback = app.userAgentFallback.replace(/ \S+(?= Chrome\/)/, ` M5R-Desktop/${app.getVersion()}`).replace(/ Electron\/\S+/, '');
   win = new BrowserWindow({
-    width: 1100, height: 760, minWidth: 360, minHeight: 480,
+    width: 1040, height: 700, minWidth: 820, minHeight: 560,
     show: false,
     icon: asset('icon.png'),
+    // The page draws the whole window. The system only adds its buttons, on the black strip at the top.
+    titleBarStyle: 'hidden',
+    ...(mac ? { trafficLightPosition: { x: 16, y: 13 } } : { titleBarOverlay: { color: BLACK, symbolColor: '#c4ccbb', height: 40 } }),
     autoHideMenuBar: true,
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#14170f' : '#eef1ec',
+    backgroundColor: BLACK,
     webPreferences: {
       preload: join(import.meta.dirname, 'preload.cjs'),
       autoplayPolicy: 'no-user-gesture-required',
@@ -73,8 +78,7 @@ function createWindow(hidden) {
     notify({ title: 'M5R is still running', body: 'So that people can call you. To stop it, choose Quit from its icon.' });
   });
   win.on('focus', () => win.flashFrame(false));
-  // Someone who came to the window themselves wants to keep it.
-  win.on('focus', () => (raisedForCall = false));
+  for (const event of ['focus', 'blur', 'show', 'hide', 'minimize', 'restore']) win.on(event, updateCard);
 
   const { webContents } = win;
   webContents.on('will-prevent-unload', (e) => {
@@ -169,6 +173,52 @@ ipcMain.handle('setup:save', async (e, wanted) => {
   load();
 });
 
+// --- The card: a small window that floats above everything during a call, unless M5R itself is in front
+
+let card = null;
+let cardReady = false;
+function updateCard() {
+  const wanted = call.phase !== 'idle' && !win.isFocused();
+  if (!wanted) return void card?.hide();
+  if (!card) {
+    card = new BrowserWindow({
+      width: CARD.width, height: CARD.height, show: false, frame: false, resizable: false, minimizable: false, maximizable: false, fullscreenable: false,
+      skipTaskbar: true, alwaysOnTop: true, title: 'M5R call', icon: asset('icon.png'), backgroundColor: BLACK,
+      webPreferences: { preload: join(import.meta.dirname, 'preload.cjs') },
+    });
+    card.setAlwaysOnTop(true, 'floating');
+    if (mac) card.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
+    card.on('close', (e) => {
+      if (quitting) return;
+      e.preventDefault();
+      card.hide();
+    });
+    void card.loadURL(CARD_PAGE);
+  }
+  if (cardReady) card.webContents.send('card', call);
+  if (card.isVisible()) return;
+  const { workArea } = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+  card.setPosition(workArea.x + workArea.width - CARD.width - 16, workArea.y + 16);
+  card.showInactive(); // Without taking the keyboard away from whatever they are typing.
+}
+const fromCard = (e) => e.sender === card?.webContents && e.senderFrame?.url === CARD_PAGE;
+ipcMain.on('card', (e, action) => {
+  if (!fromCard(e)) return;
+  switch (action) {
+    case 'ready':
+      cardReady = true;
+      return card.webContents.send('card', call);
+    case 'answer':
+      if (call.phase !== 'incoming') return;
+      tell({ t: 'answer', callId: call.callId });
+      if (call.video) show(); // The card has no room for a picture.
+      return;
+    case 'hangup': return tell({ t: 'hangup' });
+    case 'mute': return tell({ t: 'mute' });
+    case 'open': return show();
+  }
+});
+
 // --- What the page tells us. The messages are described in web/src/native.ts.
 
 ipcMain.on('m5r', (e, json) => {
@@ -183,6 +233,12 @@ ipcMain.on('m5r', (e, json) => {
     case 'unread': return onUnread(msg.count);
     case 'message':
       return void notify({ title: msg.title, body: msg.body, silent: true }, () => tell({ t: 'open', path: `/chats/${msg.chatId}` }));
+    case 'menu': {
+      let chosen = '';
+      const items = msg.items.map(({ id, label }) => (label ? { label: String(label), click: () => (chosen = String(id)) } : { type: 'separator' }));
+      // On some systems the menu closes just before the click arrives.
+      return Menu.buildFromTemplate(items).popup({ window: win, callback: () => setTimeout(() => tell({ t: 'menu', id: chosen }), 50) });
+    }
     case 'app-settings':
       if (call.phase === 'idle') showSetup();
   }
@@ -211,23 +267,11 @@ function notify(options, onClick) {
 function onCall(next) {
   const before = call.phase;
   call = next;
-  if (next.phase === 'incoming' && before !== 'incoming') {
-    if (!win.isFocused()) {
-      const kind = next.video ? 'Video call' : 'Call';
-      ringingNote = notify({ title: `${next.name || next.peer} is calling`, body: `${kind}. Open M5R to answer.`, silent: true, urgency: 'critical', timeoutType: 'never' });
-      raisedForCall = !win.isVisible();
-      win.showInactive(); // Without taking the keyboard away from whatever they are typing.
-      win.flashFrame(true);
-      app.dock?.bounce('critical');
-    }
-  } else if (next.phase !== 'incoming') {
-    ringingNote?.close();
-    ringingNote = null;
-    if (before === 'incoming') win.flashFrame(false);
-    // It came up by itself, so it also goes away by itself.
-    if (next.phase === 'idle' && raisedForCall) win.hide();
-    raisedForCall = false;
-  }
+  updateCard();
+  if (next.phase === 'incoming' && before !== 'incoming' && !win.isFocused()) {
+    win.flashFrame(true);
+    app.dock?.bounce('critical');
+  } else if (next.phase !== 'incoming' && before === 'incoming') win.flashFrame(false);
   const busy = next.phase === 'live' || next.phase === 'outgoing';
   if (busy && awake === null) awake = powerSaveBlocker.start('prevent-display-sleep');
   if (!busy && awake !== null) {
@@ -270,7 +314,12 @@ function setMenus() {
     { label: 'Quit M5R', click: quit },
   ]));
   const appMenu = { label: 'M5R', submenu: [settingsItem, { type: 'separator' }, ...(mac ? [{ role: 'hide' }, { role: 'hideOthers' }, { type: 'separator' }] : []), { label: 'Quit M5R', accelerator: 'CmdOrCtrl+Q', click: quit }] };
-  Menu.setApplicationMenu(Menu.buildFromTemplate([appMenu, { role: 'editMenu' }, { label: 'View', submenu: [{ role: 'reload' }, { role: 'zoomIn' }, { role: 'zoomOut' }, { role: 'resetZoom' }, { role: 'togglefullscreen' }, { role: 'toggleDevTools' }] }, { role: 'windowMenu' }]));
+  const goTo = (label, path, accelerator) => ({ label, accelerator, click: () => { show(); tell({ t: 'open', path }); } });
+  const goMenu = { label: 'Go', submenu: [
+    goTo('People', '/', 'CmdOrCtrl+1'), goTo('Calls', '/calls', 'CmdOrCtrl+2'), goTo('Chats', '/chats', 'CmdOrCtrl+3'), goTo('Settings', '/settings', 'CmdOrCtrl+,'),
+    { type: 'separator' }, { label: 'Dial', accelerator: 'CmdOrCtrl+L', click: () => { show(); tell({ t: 'dial' }); } },
+  ] };
+  Menu.setApplicationMenu(Menu.buildFromTemplate([appMenu, { role: 'editMenu' }, goMenu, { label: 'View', submenu: [{ role: 'reload' }, { role: 'zoomIn' }, { role: 'zoomOut' }, { role: 'resetZoom' }, { role: 'togglefullscreen' }, { role: 'toggleDevTools' }] }, { role: 'windowMenu' }]));
 }
 
 // --- Start

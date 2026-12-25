@@ -12,7 +12,8 @@ declare global {
 export type ToNative =
   /** Loaded. `domain` is null while signed out. */
   | { t: 'me'; domain: string | null }
-  | { t: 'call'; phase: 'idle' | 'incoming' | 'outgoing' | 'live'; callId: string | null; peer: string; name: string; video: boolean; /** The screen is black instead of green. */ dark: boolean }
+  | { t: 'call'; phase: 'idle' | 'incoming' | 'outgoing' | 'live'; callId: string | null; peer: string; name: string; video: boolean; /** The screen is black instead of green. */ dark: boolean;
+      /** Only sent to the desktop app, for its floating card. */ muted?: boolean; since?: number | null }
   /** Someone wrote, and nobody is looking at it. Desktop only: on Android the app hears this by itself. */
   | { t: 'message'; chatId: string; title: string; body: string }
   /** Take back the notification about this chat. */
@@ -20,14 +21,22 @@ export type ToNative =
   | { t: 'unread'; count: number }
   | { t: 'speaker'; on: boolean }
   | { t: 'share'; url: string }
-  | { t: 'app-settings' };
+  | { t: 'app-settings' }
+  /** Desktop only: show the system's own context menu. A missing label is a line between items. */
+  | { t: 'menu'; items: MenuItem[] };
+export type MenuItem = { id: string; label?: string };
 
 export type FromNative =
   | { t: 'open'; path: string }
   /** From the notification. The call may not have reached this page yet. */
   | { t: 'answer'; callId: string }
   | { t: 'hangup' }
-  | { t: 'speaker'; on: boolean };
+  | { t: 'speaker'; on: boolean }
+  | { t: 'mute' }
+  /** Get ready to type a domain. */
+  | { t: 'dial' }
+  /** What was chosen, or '' for nothing. */
+  | { t: 'menu'; id: string };
 
 const app = window.m5rNative;
 export const nativeApp = !app ? null : /M5R-Android\//.test(navigator.userAgent) ? 'android' : 'desktop';
@@ -39,4 +48,16 @@ export function onNative(fn: (msg: FromNative) => void) {
   const listener = (e: Event) => fn((e as CustomEvent<FromNative>).detail);
   addEventListener('m5r-native', listener);
   return () => removeEventListener('m5r-native', listener);
+}
+
+/** Resolves to the id of the chosen item, or ''. */
+export function contextMenu(items: MenuItem[]) {
+  return new Promise<string>((resolve) => {
+    const stop = onNative((msg) => {
+      if (msg.t !== 'menu') return;
+      stop();
+      resolve(msg.id);
+    });
+    tellNative({ t: 'menu', items });
+  });
 }

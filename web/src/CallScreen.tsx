@@ -6,7 +6,7 @@ import { nativeApp, onNative, tellNative } from './native.ts';
 import type { DeviceKind, OverReason, Phone, PhoneState } from './phone.ts';
 import { Panel, useDisplaySize } from './ui.tsx';
 
-const OVER: Record<OverReason, string> = {
+export const OVER: Record<OverReason, string> = {
   ended: 'Call ended',
   cancelled: 'Call ended',
   declined: 'Declined',
@@ -26,7 +26,7 @@ const OVER: Record<OverReason, string> = {
   failed: 'The call could not connect',
 };
 
-function Media({ stream, muted, className, speaker }: { stream: MediaStream; muted?: boolean; className: string; speaker?: string }) {
+export function Media({ stream, muted, className, speaker }: { stream: MediaStream; muted?: boolean; className: string; speaker?: string }) {
   const ref = useRef<HTMLVideoElement>(null);
   useEffect(() => {
     // Not in every browser. If the speaker is gone, sound stays on the default one.
@@ -44,7 +44,7 @@ const KINDS: { kind: DeviceKind; input: MediaDeviceKind; label: string }[] = [
   { kind: 'camera', input: 'videoinput', label: 'Camera' },
 ];
 
-function CallOptions({ state, phone, onClose }: { state: PhoneState; phone: Phone; onClose(): void }) {
+export function CallOptions({ state, phone, onClose }: { state: PhoneState; phone: Phone; onClose(): void }) {
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const [code, setCode] = useState<string | null>(null);
   useEffect(() => {
@@ -82,7 +82,7 @@ function CallOptions({ state, phone, onClose }: { state: PhoneState; phone: Phon
   );
 }
 
-function Clock({ since }: { since: number }) {
+export function Clock({ since }: { since: number }) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 500);
