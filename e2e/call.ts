@@ -1,87 +1,9 @@
-// Two real browsers sign up and call each other.
-//
-//   npm run build && npm run e2e
-//
-// By default this starts its own server. To test a running deployment instead,
-// point that at our fake DNS and set:
-//   M5R_URL    where to find it
-//   DNS_PORT   port for the fake DNS server (listens on all interfaces)
-// Also: RELAY=1 forces all media through TURN, SHOTS=dir saves screenshots.
+// Two real browsers sign up and call each other: npm run build && npm run e2e
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
-import type { AddressInfo } from 'node:net';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { chromium, type Browser, type Page } from 'playwright';
-import { buildApp } from '../server/src/app.ts';
-import { fakeDns } from '../server/test/helpers.ts';
-
-const { M5R_URL, DNS_PORT, RELAY, SHOTS } = process.env;
-const run = Date.now().toString(36);
-const dns = await fakeDns(Number(DNS_PORT ?? 0), DNS_PORT ? '0.0.0.0' : '127.0.0.1');
-
-let url = M5R_URL!;
-let stop = async () => {};
-if (!url) {
-  // The port has to be known up front, because it is part of the origin the server checks.
-  const { createServer } = await import('node:net');
-  const probe = createServer().listen(0, '127.0.0.1');
-  await new Promise((r) => probe.once('listening', r));
-  const { port } = probe.address() as AddressInfo;
-  await new Promise((r) => probe.close(r));
-  url = `http://localhost:${port}`;
-  const { app } = await buildApp({
-    port, host: '127.0.0.1', publicOrigin: url, dbPath: join(mkdtempSync(join(tmpdir(), 'm5r-')), 'm5r.db'),
-    webRoot: join(import.meta.dirname, '../web/dist'), dnsServers: [dns.address], turnUrls: [], turnSecret: '',
-  });
-  await app.listen({ port, host: '127.0.0.1' });
-  stop = () => app.close();
-}
-
-const errors: string[] = [];
-const step = (name: string) => console.log(`- ${name}`);
-
-async function person(browser: Browser, name: string, options = {}) {
-  const context = await browser.newContext({ permissions: ['camera', 'microphone'], ignoreHTTPSErrors: true, ...options });
-  await context.addInitScript((relay) => {
-    const Native = RTCPeerConnection;
-    const all: RTCPeerConnection[] = ((window as any).pcs = []);
-    (window as any).RTCPeerConnection = class extends Native {
-      constructor(cfg: RTCConfiguration) {
-        super(relay ? { ...cfg, iceTransportPolicy: 'relay' } : cfg);
-        all.push(this);
-      }
-    };
-  }, !!RELAY);
-  const page = await context.newPage();
-  page.on('pageerror', (e) => errors.push(`${name}: ${e.message}`));
-  page.on('console', (m) => {
-    // Being signed out (401) and switching the network off are part of the test.
-    if (m.type() === 'error' && !/401|ERR_INTERNET_DISCONNECTED/.test(m.text())) errors.push(`${name}: ${m.text()}`);
-  });
-  await page.goto(url);
-  return page;
-}
-
-async function signUp(page: Page, domain: string) {
-  await page.getByLabel('Your domain').fill(domain);
-  await shot(page, 'sign-in');
-  await page.getByRole('button', { name: 'Use this domain' }).click();
-  await page.getByRole('button', { name: 'Check now' }).click();
-  await page.getByText('Not there yet').waitFor();
-  await shot(page, 'record');
-  const [, name, value] = await page.locator('.record dd').allTextContents();
-  dns.txt.set(name!, [value!]);
-  await page.getByRole('button', { name: 'Check now' }).click();
-  await page.getByText('can be called').waitFor();
-}
-
-async function shot(page: Page, name: string) {
-  if (SHOTS) await page.screenshot({ path: join(SHOTS, `${name}.png`) });
-}
+import type { Page } from 'playwright';
+import { button, hears, run, shot, silent, start, step, untouched } from './setup.ts';
 
 const status = (page: Page) => page.locator('.call-status').first();
-const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 const talking = (page: Page) => status(page).getByText(/^\d+:\d\d$/).waitFor({ timeout: 20_000 });
 
 async function received(page: Page) {
@@ -111,12 +33,10 @@ async function flowing(page: Page, kind: 'audio' | 'frames') {
   assert.fail(`no ${kind} arriving`);
 }
 
-const browser = await chromium.launch({
-  args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--autoplay-policy=no-user-gesture-required'],
-});
+const { person, signUp, finish, errors } = await start();
 try {
   const [A, B] = [`call.alice-${run}.test`, `bob-${run}.test`];
-  const [alice, bob] = await Promise.all([person(browser, 'alice'), person(browser, 'bob')]);
+  const [alice, bob] = await Promise.all([person('alice'), person('bob')]);
 
   step('sign up with a DNS record');
   await signUp(alice, A);
@@ -128,14 +48,31 @@ try {
   await button(alice, 'Video call').click();
   await status(alice).getByText('Ringing').waitFor();
   await bob.getByText('Incoming video call').waitFor();
+  await Promise.all([hears(alice), hears(bob)]); // the ringing tone, and the ringtone
   await shot(bob, 'incoming');
   await button(bob, 'Answer').click();
   await Promise.all([talking(alice), talking(bob)]);
   await Promise.all([flowing(alice, 'audio'), flowing(alice, 'frames'), flowing(bob, 'audio'), flowing(bob, 'frames')]);
   const { path } = await received(alice);
   console.log(`  media path: ${path}`);
-  if (RELAY) assert.equal(path, 'relay/relay');
+  await Promise.all([silent(alice), silent(bob)]);
+  if (process.env.RELAY) assert.equal(path, 'relay/relay');
   await shot(alice, 'video');
+
+  step('safety codes match, and the microphone can be changed');
+  const codes = [];
+  for (const p of [alice, bob]) {
+    await button(p, 'Options').click();
+    await p.locator('.code').getByText(/^(\d{5} ?){6}$/).waitFor();
+    codes.push(await p.locator('.code').textContent());
+  }
+  assert.equal(codes[0], codes[1]);
+  await shot(alice, 'options');
+  await alice.getByLabel('Microphone').selectOption({ index: 1 });
+  await flowing(bob, 'audio');
+  await alice.getByLabel('Camera').selectOption({ index: 1 });
+  await flowing(bob, 'frames');
+  for (const p of [alice, bob]) await button(p, 'Close').click();
 
   step('camera off and on again');
   await button(alice, 'Stop camera').click();
@@ -189,7 +126,7 @@ try {
   const code = await bob.locator('.code').textContent();
   await shot(bob, 'settings');
   await button(bob, 'Close').click();
-  const phone = await person(browser, 'phone', { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const phone = await person('phone', { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
   await button(phone, 'I have a sign-in code').click();
   await phone.getByLabel('Sign-in code').fill(code!);
   await button(phone, 'Sign in').click();
@@ -199,11 +136,32 @@ try {
   await alice.keyboard.press('Enter');
   await Promise.all([bob, phone].map((p) => p.getByText('Incoming call').waitFor()));
   await shot(phone, 'phone-incoming');
+  await Promise.all([bob, phone].map(hears));
   await button(phone, 'Answer').click();
   await bob.locator('.call-screen').waitFor({ state: 'detached' });
   await Promise.all([talking(alice), talking(phone)]);
   await Promise.all([flowing(alice, 'audio'), flowing(phone, 'audio')]);
   await shot(phone, 'phone-voice');
+
+  step('a page nobody clicked yet starts ringing on the first click');
+  await button(alice, 'Hang up').click();
+  await phone.locator('.call-screen').waitFor({ state: 'detached' });
+  const fresh = await bob.context().newPage();
+  await fresh.goto(bob.url());
+  await bob.close();
+  const { look, until } = await untouched(fresh);
+  await until("!!document.querySelector('.hint')");
+  await alice.getByRole('button', { name: `Call ${B}` }).first().click();
+  await until("document.body.innerText.includes('Incoming call')");
+  for (let i = 0; i < 8; i++) {
+    assert.ok((await look<number>('loudness()')) < 0.001, 'the browser keeps it quiet');
+    await alice.waitForTimeout(100);
+  }
+  await fresh.mouse.click(300, 300);
+  await hears(fresh);
+  assert.equal(await fresh.locator('.hint').count(), 0);
+  await button(phone, 'Answer').click();
+  await Promise.all([talking(alice), talking(phone)]);
 
   step('closing the tab ends the call');
   await phone.close();
@@ -213,11 +171,8 @@ try {
   await alice.getByLabel('Domain to call').fill('nobody.test');
   await alice.keyboard.press('Enter');
   await alice.getByText('Not on M5R yet').waitFor();
-
   assert.deepEqual(errors, [], 'errors in the browser console');
-  console.log('All good.');
 } finally {
-  await browser.close();
-  await stop();
-  dns.close();
+  await finish();
 }
+console.log('Calls: all good.');

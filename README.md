@@ -1,10 +1,10 @@
 # M5R
 
-Voice and video calls between domain names. Instead of a phone number you use a
-domain or subdomain you own: prove it with one DNS record, and people can call
-`alice.com`.
+Voice and video calls, messages and group chats between domain names. Instead of a phone number you use a
+domain or subdomain you own: prove it with one DNS record, and people can reach
+you at `alice.com`.
 
-- **`server/`**: Node + SQLite. Accounts, DNS checks, and the signalling that sets up calls.
+- **`server/`**: Node + SQLite. Accounts, DNS checks, messages, push notifications, and the signalling that sets up calls.
 - **`web/`**: React client.
 - **coturn**: relays media when two people's networks can't connect directly.
 
@@ -46,8 +46,24 @@ You need a Linux server with Docker Engine running, Docker Compose and Caddy.
 The app listens on `127.0.0.1:29828`, reachable only through Caddy. To use another hostname,
 change `M5R_HOST` in `.env` and the name in the `Caddyfile`.
 
-**Update**: `git pull && docker compose up -d --build`. This ends calls in progress.
-**Back up**: `docker compose stop app`, copy the `m5r_data` volume, `docker compose start app`.
+**Update**: `git pull && docker compose up -d --build`. This ends calls in progress; the database upgrades itself.
+
+## Run
+
+**Admin page.** Put the domain you sign in with into `ADMIN_DOMAINS` in `.env` and run `docker compose up -d`.
+A shield icon then appears at the top. There you can make the server invite-only, create invite links, see
+who has an account, and ban domains. Banning `example.com` also covers everything under it.
+
+**Backups.** M5R copies its database once a day and keeps a week of copies. They are on the same disk, so
+fetch them now and then: `docker compose cp app:/data/backups ./backups`. Attachments are not in there; they are
+in `/data/files`. To restore:
+
+```sh
+docker compose stop app
+docker compose cp ./backups/m5r-2027-01-31.db app:/data/m5r.db
+docker compose run --rm --user root --cap-add CHOWN --entrypoint sh app -c 'rm -f /data/m5r.db-wal /data/m5r.db-shm; chown node:node /data/m5r.db'
+docker compose start app
+```
 
 ## How it works
 
@@ -57,16 +73,25 @@ it holds the matching secret. The record stays in place and is checked twice a d
 it has been gone for three days, the domain is released. DNS outages don't count.
 
 **Changing hands.** Whoever adds a fresh record controls the domain now, and may not be the previous
-owner. So a new claim signs out every device and erases contacts and history. To add your own second device, use a
+owner. So a new claim signs out every device and erases contacts, chats and history. The other people in a chat keep their copy and see a warning. To add your own second device, use a
 sign-in code from Settings.
 
 **Calls.** The server decides what state a call is in. Every signed-in device rings, and the first to answer
 takes it. Nothing about either side's network is shared until the call is answered. After that, audio and video
 are encrypted and go directly between the browsers, or through the relay, which can't read them. A call
-survives losing the connection for up to 20 seconds. The browsers do rely on the server to introduce them
-honestly, so whoever runs the server has to be trusted.
+survives losing the connection for up to 20 seconds. The browsers rely on the server to introduce them
+honestly. To check, compare the safety code under Options during a call.
 
-**Limits.** One call at a time per domain. A device only rings while M5R is open in a tab. International
+**Messages.** They are stored on the server so that every device can load them, and **are not end-to-end
+encrypted**: whoever runs the server could read them. Notifications are encrypted on their way through Google's, Mozilla's,
+Apple's or Microsoft's push service. People who join a group see only what is written after that. Deleting a
+message removes its text and files for everyone.
+
+**Links.** `https://<your server>/@alice.com` opens M5R ready to reach `alice.com`, with a banner made for that domain
+when the link is posted somewhere.
+
+**Limits.** One call at a time per domain, and calls are between two people. The relay needs port 3478, so calls
+fail on the rare networks that allow nothing but ports 80 and 443. International
 domains show in their `xn--` form, so look-alike letters can't pass for someone else's name.
 
 ## Develop
@@ -80,5 +105,5 @@ npm run dev:web      # http://localhost:5173
 
 npm run typecheck
 npm test             # server, against a fake DNS server
-npm run build && npm run e2e   # two real browsers calling each other (npx playwright install chromium)
+npm run build && npm run e2e   # real browsers calling and writing to each other (npx playwright install chromium)
 ```
