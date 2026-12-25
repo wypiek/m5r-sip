@@ -11,6 +11,7 @@
     "typecheck": "tsc -p server && tsc -p web && tsc -p e2e",
     "test": "npm test -w server",
     "e2e": "node --disable-warning=ExperimentalWarning e2e/call.ts && node --disable-warning=ExperimentalWarning e2e/chat.ts",
+    "e2e:desktop": "node --disable-warning=ExperimentalWarning e2e/desktop.ts",
     "icons": "node scripts/icons.ts"
   },
   "devDependencies": {

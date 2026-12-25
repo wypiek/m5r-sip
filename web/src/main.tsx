@@ -6,8 +6,9 @@ import { api, ApiError } from './api.ts';
 import { CallScreen } from './CallScreen.tsx';
 import { Admin } from './Admin.tsx';
 import { Chats } from './chats.ts';
-import { ChatsView } from './ChatsView.tsx';
+import { ChatsView, summary, titleOf } from './ChatsView.tsx';
 import { Home } from './Home.tsx';
+import { onNative, tellNative } from './native.ts';
 import { renewPush } from './notifications.ts';
 import { Phone } from './phone.ts';
 import { go, usePath } from './router.ts';
@@ -86,6 +87,35 @@ function App() {
     document.title = state.call.phase === 'incoming' ? `${state.call.peer} is calling` : unread ? `(${unread}) M5R` : 'M5R';
   }, [state.call, unread]);
   const nameOf = (d: string) => me?.contacts.find((c) => c.domain === d)?.name ?? '';
+
+  // --- When this page runs inside one of the apps
+  useEffect(() => onNative((msg) => {
+    if (msg.t === 'answer') phone.answerCall(msg.callId);
+    if (msg.t === 'hangup') phone.hangup();
+    if (msg.t !== 'open') return;
+    const person = /^\/@([^/]+)$/.exec(msg.path)?.[1];
+    if (person) setQuery(decodeURIComponent(person));
+    go(person ? '/' : msg.path);
+  }), []);
+  useEffect(() => {
+    if (me !== undefined) tellNative({ t: 'me', domain: domain ?? null });
+  }, [me === undefined, domain]);
+  useEffect(() => tellNative({ t: 'unread', count: unread }), [unread]);
+  const { call } = state;
+  const phase = call.phase === 'over' ? 'idle' : call.phase === 'answering' ? 'outgoing' : call.phase;
+  const callId = 'callId' in call ? call.callId : null;
+  const peer = 'peer' in call ? call.peer : '';
+  const video = 'video' in call ? call.video : call.phase === 'live' && (call.remoteVideo || !!state.camera);
+  const peerName = nameOf(peer);
+  useEffect(() => {
+    tellNative({ t: 'call', phase, callId, peer, name: peerName, video });
+  }, [phase, callId, peer, peerName, video]);
+  useEffect(() => {
+    chats.onNews = (message) => {
+      const chat = chats.find(message.chatId);
+      if (chat && domain) tellNative({ t: 'message', chatId: chat.id, title: titleOf(chat, nameOf), body: summary(message, chat, domain, nameOf).slice(0, 200) });
+    };
+  });
 
   /** Do something, reload, and say so if it did not work. */
   const act = useCallback(async (work: Promise<unknown>) => {

@@ -1,5 +1,6 @@
 import { Check, Copy, X } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { nativeApp, tellNative } from './native.ts';
 
 /** Run a change, reload, and report a problem. Resolves to whether it worked. */
 export type Act = (work: Promise<unknown>) => Promise<boolean>;
@@ -60,6 +61,7 @@ export function ShareButton({ domain }: { domain: string }) {
   const [copied, setCopied] = useState(false);
   const share = async () => {
     const url = shareUrl(domain);
+    if (nativeApp === 'android') return tellNative({ t: 'share', url });
     if (navigator.share && matchMedia('(pointer: coarse)').matches) return navigator.share({ url }).catch(() => {});
     await navigator.clipboard.writeText(url).then(() => setCopied(true), () => {});
     setTimeout(() => setCopied(false), 1500);

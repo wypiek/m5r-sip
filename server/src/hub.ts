@@ -42,6 +42,9 @@ export type Pager = {
   ring(call: { id: string; from: string; to: string; video: boolean }): void;
   /** Stopped ringing. `missed` unless it was answered or declined. */
   stop(call: { id: string; from: string; to: string }, missed: boolean): void;
+  /** This device, or every device, was signed out. */
+  kick(domain: string, sessionId?: string): void;
+  shutdown(): void;
 };
 
 export type HubOptions = {
@@ -119,6 +122,7 @@ export class Hub {
 
   /** Close sockets after a sign-out, takeover or release. */
   kick(domain: string, sessionId?: string) {
+    this.#pager?.kick(domain, sessionId);
     for (const conn of [...(this.#conns.get(domain) ?? [])]) {
       if (sessionId && conn.session.id !== sessionId) continue;
       this.disconnect(conn, true);
@@ -149,6 +153,19 @@ export class Hub {
   shutdown() {
     for (const call of [...this.#calls.values()]) this.#finish(call, 'lost', null);
     for (const set of this.#conns.values()) for (const conn of set) conn.close(1012, 'restarting');
+    this.#pager?.shutdown();
+  }
+
+  /** The call ringing at this domain right now, if any. */
+  ringingAt(domain: string) {
+    const call = this.#busy.get(domain);
+    return call && !call.answerer && call.callee === domain ? { id: call.id, from: call.caller.domain, to: domain, video: call.video } : null;
+  }
+
+  /** Say no without having a socket that takes part in calls. */
+  decline(domain: string, callId: string) {
+    const call = this.#calls.get(callId);
+    if (call && !call.answerer && call.callee === domain) this.#finish(call, 'declined', null);
   }
 
   /** Drop idle rate-limit buckets. */

@@ -96,9 +96,18 @@ export type AdminInfo = { inviteOnly: boolean; invites: Invite[]; bans: string[]
 
 /** What arrives in the service worker. */
 export type PushPayload =
-  | { type: 'call'; callId: string; from: string; video: boolean }
-  | { type: 'call-over'; callId: string; from: string; missed: boolean }
+  /** `name` is what the person being called saved for the caller, or ''. */
+  | { type: 'call'; callId: string; from: string; name: string; video: boolean }
+  | { type: 'call-over'; callId: string; from: string; name: string; missed: boolean }
   | { type: 'message'; chatId: string; title: string; body: string };
+
+/**
+ * What the Android app hears on `/ws/alerts`, which it keeps open while M5R
+ * itself is closed. `now` is the server's clock: the app passes the latest one
+ * as `?since=` when it reconnects, to hear what it missed.
+ */
+export type Alert = PushPayload | { type: 'hello'; now: number } | { type: 'ping'; now: number };
+export type AlertReply = { type: 'pong' } | { type: 'decline'; callId: string };
 
 // --- Messages ---------------------------------------------------------------
 

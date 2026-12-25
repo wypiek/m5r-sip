@@ -26,6 +26,16 @@ You need a Linux server with Docker Engine running, Docker Compose and Caddy.
    | 3478/tcp, 3478/udp | Call relay |
    | 49152–49407/udp | Relayed media |
 
+   With `firewalld` (Oracle Linux, Fedora, RHEL), services and ports go in separate commands:
+
+   ```sh
+   sudo firewall-cmd --permanent --add-service=http --add-service=https
+   sudo firewall-cmd --permanent --add-port=443/udp --add-port=3478/tcp --add-port=3478/udp --add-port=49152-49407/udp
+   sudo firewall-cmd --reload
+   ```
+
+   Cloud providers such as Oracle Cloud have a second firewall in their console. Open the same ports there.
+
 3. **Start M5R**:
 
    ```sh

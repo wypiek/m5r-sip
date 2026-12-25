@@ -1,4 +1,5 @@
 import type { ClientMessage, EndReason, ServerMessage } from '../../server/src/protocol.ts';
+import { nativeApp } from './native.ts';
 import { Peer } from './peer.ts';
 import { Socket } from './socket.ts';
 import { play, stopSound } from './sounds.ts';
@@ -73,6 +74,8 @@ export class Phone {
   #mic: MediaStreamTrack | null = null;
   /** Someone ringing us, whether or not the screen shows it. */
   #ringing: Ringing | null = null;
+  /** Answer this call as soon as it rings here. */
+  #answerNext = '';
   #overTimer = 0;
   #wakeLock: WakeLockSentinel | null = null;
 
@@ -136,6 +139,13 @@ export class Phone {
     const current = () => this.state.call.phase === 'answering' && this.state.call.callId === callId;
     // If the microphone fails, #end leaves the call ringing for another try or another device.
     if (await this.#capture(video, current)) this.#send({ t: 'accept', callId });
+  }
+
+  /** Answered from outside the page, which may only just be starting. */
+  answerCall(callId: string) {
+    const { call } = this.state;
+    if (call.phase === 'incoming' && call.callId === callId) void this.answer(call.video);
+    else this.#answerNext = callId;
   }
 
   /** Hang up, cancel or decline, whichever applies. */
@@ -397,8 +407,12 @@ export class Phone {
   #showRinging() {
     const { callId, peer, video } = this.#ringing!;
     this.#setCall({ phase: 'incoming', callId, peer, video });
+    if (this.#answerNext === callId) {
+      this.#answerNext = '';
+      return void this.answer(video);
+    }
     play('ring');
-    if (document.hidden && !this.pushOn && 'Notification' in window && Notification.permission === 'granted') {
+    if (!nativeApp && document.hidden && !this.pushOn && 'Notification' in window && Notification.permission === 'granted') {
       try {
         const note = new Notification(`${peer} is calling`, { tag: callId, icon: '/icon-192.png', requireInteraction: true });
         note.onclick = () => window.focus();

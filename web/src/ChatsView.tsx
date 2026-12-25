@@ -11,7 +11,7 @@ import { when, type Act } from './ui.tsx';
 export type Names = (domain: string) => string;
 type Common = { me: Me; chats: Chats; state: ChatsState; nameOf: Names; act: Act };
 
-const titleOf = (chat: Chat, nameOf: Names) => (chat.kind === 'group' ? chat.name : nameOf(chat.peer!) || chat.peer!);
+export const titleOf = (chat: Chat, nameOf: Names) => (chat.kind === 'group' ? chat.name : nameOf(chat.peer!) || chat.peer!);
 
 function eventText({ event, sender, body }: Message, me: string, nameOf: Names) {
   const who = (d: string) => (d === me ? 'You' : nameOf(d) || d);
@@ -27,7 +27,7 @@ function eventText({ event, sender, body }: Message, me: string, nameOf: Names) 
   }
 }
 
-function summary(m: Message, chat: Chat, me: string, nameOf: Names) {
+export function summary(m: Message, chat: Chat, me: string, nameOf: Names) {
   if (m.event) return eventText(m, me, nameOf);
   const text = m.deleted ? 'Message deleted' : m.body || (m.files.length === 1 ? m.files[0]!.name : `${m.files.length} files`);
   if (m.sender === me) return `You: ${text}`;
@@ -220,10 +220,26 @@ function Linked({ text }: { text: string }): ReactNode {
 
 const fileSize = (n: number) => (n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
 
+function Picture({ file, url }: { file: FileInfo; url: string }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  return (
+    <>
+      <button className="picture" onClick={() => dialog.current!.showModal()} aria-label={`View ${file.name}`}><img src={url} alt={file.name} loading="lazy" /></button>
+      <dialog ref={dialog} className="viewer" aria-label={file.name} onClick={(e) => e.target === e.currentTarget && dialog.current!.close()}>
+        <img src={url} alt={file.name} />
+        <div>
+          <a className="icon-button" href={url} download={file.name} aria-label="Download"><Download size={22} /></a>
+          <button className="icon-button" onClick={() => dialog.current!.close()} aria-label="Close"><X size={22} /></button>
+        </div>
+      </dialog>
+    </>
+  );
+}
+
 function Attachment({ file }: { file: FileInfo }) {
   const url = `/api/files/${file.id}`;
   if (/^image\/(png|jpeg|gif|webp|avif)$/.test(file.type)) {
-    return <a className="picture" href={url} target="_blank" rel="noopener"><img src={url} alt={file.name} loading="lazy" /></a>;
+    return <Picture file={file} url={url} />;
   }
   return (
     <a className="file" href={url} download={file.name}>

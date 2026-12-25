@@ -1,3 +1,5 @@
+import { nativeApp } from './native.ts';
+
 let ctx: AudioContext | null = null;
 let stopCurrent: (() => void) | null = null;
 
@@ -51,6 +53,8 @@ export function play(name: keyof typeof PATTERNS) {
   const pattern: Pattern = PATTERNS[name];
   // A message arriving must not cut off the ringing.
   if (name !== 'message') stopSound();
+  // The Android app rings by itself, with the phone's own ringtone and volume.
+  if (nativeApp === 'android' && (name === 'ring' || (name === 'message' && document.hidden))) return;
   // Some browsers allow sound without a click, for instance in an installed app.
   unlockSound();
   const audio = ctx!;

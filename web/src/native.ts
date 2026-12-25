@@ -1,0 +1,40 @@
+/**
+ * Talking to the M5R apps, which show this same page in their own window.
+ * They put `m5rNative` on the page before it loads. In a browser it is missing
+ * and everything here does nothing.
+ */
+declare global {
+  interface Window {
+    m5rNative?: { postMessage(json: string): void };
+  }
+}
+
+export type ToNative =
+  /** Loaded. `domain` is null while signed out. */
+  | { t: 'me'; domain: string | null }
+  | { t: 'call'; phase: 'idle' | 'incoming' | 'outgoing' | 'live'; callId: string | null; peer: string; name: string; video: boolean }
+  /** Someone wrote, and nobody is looking at it. Desktop only: on Android the app hears this by itself. */
+  | { t: 'message'; chatId: string; title: string; body: string }
+  | { t: 'unread'; count: number }
+  | { t: 'speaker'; on: boolean }
+  | { t: 'share'; url: string }
+  | { t: 'app-settings' };
+
+export type FromNative =
+  | { t: 'open'; path: string }
+  /** From the notification. The call may not have reached this page yet. */
+  | { t: 'answer'; callId: string }
+  | { t: 'hangup' }
+  | { t: 'speaker'; on: boolean };
+
+const app = window.m5rNative;
+export const nativeApp = !app ? null : /M5R-Android\//.test(navigator.userAgent) ? 'android' : 'desktop';
+
+export const tellNative = (msg: ToNative) => app?.postMessage(JSON.stringify(msg));
+
+/** The apps send these as events on the window. Returns how to stop. */
+export function onNative(fn: (msg: FromNative) => void) {
+  const listener = (e: Event) => fn((e as CustomEvent<FromNative>).detail);
+  addEventListener('m5r-native', listener);
+  return () => removeEventListener('m5r-native', listener);
+}

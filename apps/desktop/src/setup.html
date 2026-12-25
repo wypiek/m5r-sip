@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="content-security-policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self'" />
+    <title>M5R</title>
+    <style>
+      :root { color-scheme: light dark; --paper: #eef1ec; --ink: #14170f; --quiet: #5b6055; --green: #0d5f3c; --on: #eafff1; --field: #fbfcfa; }
+      @media (prefers-color-scheme: dark) { :root { --paper: #14170f; --ink: #eef1ec; --quiet: #a3a99b; --green: #35b378; --on: #0b0d08; --field: #1f221a; } }
+      body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: var(--paper); color: var(--ink); font: 1.0625rem/1.5 system-ui, sans-serif; }
+      form { width: min(26rem, 100vw - 3rem); display: grid; gap: 1.25rem; }
+      h1 { margin: 0; font-size: 1.75rem; line-height: 1.2; }
+      p { margin: 0; color: var(--quiet); }
+      label { display: grid; gap: 0.35rem; font-weight: 600; }
+      input:not([type]) { font: inherit; font-weight: 400; min-height: 2.75rem; padding: 0 0.8rem; border: 1.5px solid var(--quiet); border-radius: 0.6rem; background: var(--field); color: inherit; }
+      .check { display: flex; align-items: center; gap: 0.6rem; font-weight: 400; }
+      .check input { width: 1.25rem; height: 1.25rem; accent-color: var(--green); }
+      button { font: inherit; font-weight: 600; min-height: 3rem; border: 0; border-radius: 0.6rem; background: var(--green); color: var(--on); cursor: pointer; }
+      button:disabled { opacity: 0.6; }
+      :focus-visible { outline: 3px solid #ffc31f; outline-offset: 2px; }
+      #problem { color: #b3261e; } @media (prefers-color-scheme: dark) { #problem { color: #ff8a80; } }
+      [hidden] { display: none; }
+    </style>
+  </head>
+  <body>
+    <form>
+      <h1>App settings</h1>
+      <p id="unreachable" hidden>M5R opens as soon as the server answers. If that takes long, check your connection or the address below.</p>
+      <label>M5R server<input id="server" required autocapitalize="none" spellcheck="false" /></label>
+      <label class="check"><input id="login" type="checkbox" />Start M5R when I log in to this computer</label>
+      <p id="problem" role="alert" hidden></p>
+      <button>Save</button>
+    </form>
+    <script src="setup.js"></script>
+  </body>
+</html>

@@ -168,7 +168,7 @@ export class Store {
     return !!this.#db.get('SELECT 1 FROM contacts WHERE owner = ? AND domain = ?', owner, domain);
   }
   contactName(owner: string, domain: string) {
-    return this.#db.get<{ name: string }>('SELECT name FROM contacts WHERE owner = ? AND domain = ?', owner, domain)?.name;
+    return this.#db.get<{ name: string }>('SELECT name FROM contacts WHERE owner = ? AND domain = ?', owner, domain)?.name ?? '';
   }
   /** Returns false when the address book is full. */
   putContact(owner: string, domain: string, name: string) {

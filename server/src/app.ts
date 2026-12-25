@@ -15,7 +15,7 @@ import { Files } from './files.ts';
 import { Hub, type HubOptions } from './hub.ts';
 import { Limiter } from './limiter.ts';
 import { registerPages } from './pages.ts';
-import type { ChatEvent, Claim, ClaimCheck, DnsRecord, Info, Me, Message } from './protocol.ts';
+import type { Chat, ChatEvent, Claim, ClaimCheck, DnsRecord, Info, Me, Message, PushPayload } from './protocol.ts';
 import { Push, type PushOptions } from './push.ts';
 import { adminRoutes, isInviteOnly } from './routes/admin.ts';
 import { chatRoutes } from './routes/chats.ts';
@@ -23,7 +23,7 @@ import { RELEASE_AFTER, SESSION_TTL, type Session, Store } from './store.ts';
 import { iceServers } from './turn.ts';
 import { attachWebSocket } from './ws.ts';
 
-export type AppOptions = Pick<HubOptions, 'ringMs' | 'graceMs'> & { logger?: boolean; allowPush?: PushOptions['allow'] };
+export type AppOptions = Pick<HubOptions, 'ringMs' | 'graceMs'> & { logger?: boolean; allowPush?: PushOptions['allow']; alertPingMs?: number };
 
 const RECHECK_EVERY = 12 * 3600_000;
 
@@ -32,7 +32,7 @@ const dnsRecord = (domain: string, token: string): DnsRecord => ({ type: 'TXT', 
 /** "Firefox on Windows", so people can tell their devices apart. */
 function deviceLabel(ua = '') {
   const find = (table: [RegExp, string][], fallback: string) => table.find(([re]) => re.test(ua))?.[1] ?? fallback;
-  const browser = find([[/Edg\//, 'Edge'], [/OPR\//, 'Opera'], [/Firefox\/|FxiOS/, 'Firefox'], [/Chrome\/|CriOS/, 'Chrome'], [/Safari\//, 'Safari']], 'Browser');
+  const browser = find([[/M5R-/, 'M5R app'], [/Edg\//, 'Edge'], [/OPR\//, 'Opera'], [/Firefox\/|FxiOS/, 'Firefox'], [/Chrome\/|CriOS/, 'Chrome'], [/Safari\//, 'Safari']], 'Browser');
   const os = find([[/iPhone/, 'iPhone'], [/iPad/, 'iPad'], [/Android/, 'Android'], [/Windows/, 'Windows'], [/Mac OS X/, 'Mac'], [/CrOS/, 'ChromeOS'], [/Linux/, 'Linux']], 'unknown device');
   return `${browser} on ${os}`;
 }
@@ -57,26 +57,44 @@ export async function buildApp(cfg: Config, opts: AppOptions = {}) {
   });
   const RING_TTL = Math.ceil((opts.ringMs ?? 45_000) / 1000);
   const topic = (callId: string) => callId.replaceAll('-', '');
+  const callAlert = ({ id, from, to, video }: { id: string; from: string; to: string; video: boolean }): PushPayload =>
+    ({ type: 'call', callId: id, from, name: store.contactName(to, from), video });
+  const messageAlert = (domain: string, message: Message, chat: Pick<Chat, 'kind' | 'name'>): PushPayload => {
+    const sender = store.contactName(domain, message.sender) || message.sender;
+    const text = chat.kind === 'group'
+      ? { title: chat.name, body: `${sender}${message.event ? ' ' : ': '}${preview(message)}` }
+      : { title: sender, body: preview(message) };
+    return { type: 'message', chatId: message.chatId, ...text };
+  };
+  /** What an app should still hear about after being offline since then. */
+  const missedAlerts = (domain: string, since: number) => {
+    const alerts: PushPayload[] = store.history(domain)
+      .filter((h) => h.direction === 'in' && h.outcome === 'missed' && h.startedAt + h.duration * 1000 > since)
+      .map((h) => ({ type: 'call-over', callId: `missed-${h.id}`, from: h.peer, name: store.contactName(domain, h.peer), missed: true }));
+    for (const chat of chats.list(domain)) {
+      if (chat.unread && !chat.muted && chat.last && !chat.last.deleted && chat.last.sender !== domain && chat.last.sentAt > since) {
+        alerts.push(messageAlert(domain, chat.last, chat));
+      }
+    }
+    return alerts;
+  };
   const hub = new Hub({
     store, ice: (id) => iceServers(cfg, id), ringMs: opts.ringMs, graceMs: opts.graceMs,
     pager: {
       canReach: (domain) => push.canReach(domain),
-      ring: ({ id, from, to, video }) =>
-        push.send(to, { type: 'call', callId: id, from, video }, { ttl: RING_TTL, topic: topic(id), skip: hub.watching(to) }),
+      ring: (call) =>
+        push.send(call.to, callAlert(call), { ttl: RING_TTL, topic: topic(call.id), skip: hub.watching(call.to) }),
       stop: ({ id, from, to }, missed) =>
-        push.send(to, { type: 'call-over', callId: id, from, missed }, { ttl: missed ? 24 * 3600 : RING_TTL, topic: topic(id), skip: hub.watching(to) }),
+        push.send(to, { type: 'call-over', callId: id, from, name: store.contactName(to, from), missed }, { ttl: missed ? 24 * 3600 : RING_TTL, topic: topic(id), skip: hub.watching(to) }),
+      kick: (domain, sessionId) => push.kick(domain, sessionId),
+      shutdown: () => push.shutdown(),
     },
   });
   const chats = new Chats({
     db, store,
     tell: (domain, msg) => hub.tell(domain, msg),
-    notify: (domain, message, chat) => {
-      const sender = store.contactName(domain, message.sender) || message.sender;
-      const payload = chat.kind === 'group'
-        ? { title: chat.name, body: `${sender}${message.event ? ' ' : ': '}${preview(message)}` }
-        : { title: sender, body: preview(message) };
-      push.send(domain, { type: 'message', chatId: message.chatId, ...payload }, { ttl: 7 * 24 * 3600, skip: hub.watching(domain) });
-    },
+    notify: (domain, message, chat) =>
+      push.send(domain, messageAlert(domain, message, chat), { ttl: 7 * 24 * 3600, skip: hub.watching(domain) }),
   });
   const writes = new Limiter(40, 2);
 
@@ -281,7 +299,14 @@ export async function buildApp(cfg: Config, opts: AppOptions = {}) {
     });
   }
 
-  attachWebSocket(app.server, { origin: cfg.publicOrigin, cookieName, store, hub, log: app.log, parseCookie: (h) => app.parseCookie(h) });
+  attachWebSocket(app.server, { origin: cfg.publicOrigin, cookieName, store, hub, push, log: app.log, parseCookie: (h) => app.parseCookie(h),
+    /** The first things an app hears when it (re)connects. */
+    alertsFor: (domain, since) => {
+      const ringing = hub.ringingAt(domain);
+      return [...(since ? missedAlerts(domain, since) : []), ...(ringing ? [callAlert(ringing)] : [])];
+    },
+    alertPingMs: opts.alertPingMs,
+  });
 
   // --- Background work --------------------------------------------------------------------
 

@@ -4,14 +4,27 @@ import type { Duplex } from 'node:stream';
 import { WebSocketServer, type WebSocket } from 'ws';
 import type { Conn, Hub } from './hub.ts';
 import { Bucket } from './limiter.ts';
-import type { ClientMessage } from './protocol.ts';
+import type { Alert, AlertReply, ClientMessage, PushPayload } from './protocol.ts';
+import type { Push } from './push.ts';
 import type { Session, Store } from './store.ts';
 
 const PING_EVERY = 20_000;
+/** Rarer than in the browser: every one of these wakes a phone up. */
+const ALERT_PING_EVERY = 60_000;
 const MAX_MESSAGE = 64 * 1024;
 const MAX_BUFFERED = 1024 * 1024;
 
-type Options = { origin: string; cookieName: string; store: Store; hub: Hub; log: FastifyBaseLogger; parseCookie: (header: string) => Record<string, string | undefined> };
+type Options = {
+  origin: string;
+  cookieName: string;
+  store: Store;
+  hub: Hub;
+  push: Push;
+  log: FastifyBaseLogger;
+  parseCookie: (header: string) => Record<string, string | undefined>;
+  alertsFor: (domain: string, since: number) => PushPayload[];
+  alertPingMs?: number;
+};
 
 export function parseMessage(raw: string): ClientMessage | null {
   let m: Record<string, unknown>;
@@ -40,20 +53,59 @@ export function parseMessage(raw: string): ClientMessage | null {
   }
 }
 
-export function attachWebSocket(server: Server, { origin, cookieName, store, hub, log, parseCookie }: Options) {
+export function attachWebSocket(server: Server, { origin, cookieName, store, hub, push, log, parseCookie, alertsFor, alertPingMs = ALERT_PING_EVERY }: Options) {
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE });
 
   server.on('upgrade', (req: IncomingMessage, socket: Duplex, head: Buffer) => {
     const refuse = (status: string) => socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
     socket.on('error', () => socket.destroy());
-    if (req.url !== '/ws') return refuse('404 Not Found');
+    const { pathname, searchParams } = new URL(req.url ?? '/', 'ws://localhost');
+    if (pathname !== '/ws' && pathname !== '/ws/alerts') return refuse('404 Not Found');
     // Browsers send cookies with cross-site WebSockets, so this check is what keeps other pages out.
     if (req.headers.origin && req.headers.origin !== origin) return refuse('403 Forbidden');
     const token = parseCookie(req.headers.cookie ?? '')[cookieName];
     const session = token ? store.getSession(token) : undefined;
     if (!session) return refuse('401 Unauthorized');
-    wss.handleUpgrade(req, socket, head, (ws) => serve(ws, session));
+    wss.handleUpgrade(req, socket, head, (ws) => (pathname === '/ws' ? serve(ws, session) : serveAlerts(ws, session, Number(searchParams.get('since')) || 0)));
   });
+
+  /** One-way, except for declining a call. Taking part in calls needs the real thing. */
+  function serveAlerts(ws: WebSocket, session: Session, since: number) {
+    const send = (alert: Alert) => {
+      if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(alert));
+    };
+    const close = (code: number, reason: string) => {
+      ws.close(code, reason);
+      setTimeout(() => ws.terminate(), 2000).unref();
+    };
+    ws.on('error', () => ws.terminate());
+    const stop = push.listen({ session, send, close });
+    if (!stop) return close(1013, 'too many connections');
+
+    const replies = new Bucket(20, 1);
+    let alive = true;
+    const heartbeat = setInterval(() => {
+      if (!alive) return ws.terminate();
+      alive = false;
+      send({ type: 'ping', now: Date.now() });
+    }, alertPingMs);
+    ws.on('close', () => {
+      clearInterval(heartbeat);
+      stop();
+    });
+    ws.on('message', (raw) => {
+      alive = true;
+      if (!replies.take()) return ws.close(1008, 'too many messages');
+      try {
+        const reply = JSON.parse(raw.toString()) as AlertReply;
+        if (reply.type === 'decline' && typeof reply.callId === 'string') hub.decline(session.domain, reply.callId);
+      } catch {
+        ws.close(1008, 'bad message');
+      }
+    });
+    send({ type: 'hello', now: Date.now() });
+    for (const alert of alertsFor(session.domain, since)) send(alert);
+  }
 
   function serve(ws: WebSocket, session: Session) {
     const conn: Conn = {
