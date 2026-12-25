@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { createReadStream, createWriteStream, mkdirSync, readdirSync } from 'node:fs';
-import { rm } from 'node:fs/promises';
+import { copyFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Transform, type Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -14,7 +14,8 @@ const MAX_WAITING = 50;
 
 /** Pictures a browser can show without being able to run anything. Everything else is a download. */
 const SHOWN_INLINE = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif']);
-export const isInline = (type: string) => SHOWN_INLINE.has(type);
+const PLAYED_INLINE = new Set(['audio/webm', 'audio/mp4', 'audio/ogg']);
+export const isInline = (type: string) => SHOWN_INLINE.has(type) || PLAYED_INLINE.has(type);
 
 /** Attachments: bytes on disk, everything else in the database. */
 export class Files {
@@ -34,8 +35,8 @@ export class Files {
     for (const name of readdirSync(dir)) if (!known.has(name)) void rm(join(dir, name), { force: true });
   }
 
-  /** Store an upload. It belongs to nobody but its owner until a message uses it. */
-  async save(owner: string, rawName: string, rawType: string, body: Readable): Promise<FileInfo> {
+  /** Store an upload. It belongs to nobody but its owner until a message uses it. `seconds` makes it a voice message. */
+  async save(owner: string, rawName: string, rawType: string, body: Readable, seconds: number | null = null): Promise<FileInfo> {
     const { used, waiting } = this.#db.get<{ used: number; waiting: number }>(
       'SELECT COALESCE(SUM(size), 0) AS used, COALESCE(SUM(message_id IS NULL), 0) AS waiting FROM files WHERE owner = ?', owner,
     )!;
@@ -65,12 +66,28 @@ export class Files {
     }
     const name = rawName.replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069/\\]/g, '').trim().slice(0, 150) || 'file';
     const type = /^[a-z]+\/[a-z0-9.+-]{1,80}$/.test(rawType) ? rawType : 'application/octet-stream';
-    this.#db.run('INSERT INTO files (id, owner, name, type, size, created_at) VALUES (?, ?, ?, ?, ?, ?)', id, owner, name, type, size, Date.now());
-    return { id, name, type, size };
+    this.#db.run('INSERT INTO files (id, owner, name, type, size, created_at, seconds) VALUES (?, ?, ?, ?, ?, ?, ?)', id, owner, name, type, size, Date.now(), seconds);
+    return { id, name, type, size, seconds };
   }
 
-  read(id: string) {
-    return createReadStream(join(this.#dir, id));
+  /** `range` includes both ends. */
+  read(id: string, range?: { start: number; end: number }) {
+    return createReadStream(join(this.#dir, id), range);
+  }
+
+  /** A recording that is not part of a message yet. */
+  recording(owner: string, id: string) {
+    return this.#db.get<FileInfo>(
+      'SELECT id, name, type, size, seconds FROM files WHERE id = ? AND owner = ? AND message_id IS NULL AND seconds IS NOT NULL', id, owner,
+    );
+  }
+
+  /** The same again, for another message. */
+  async copy({ id, name, type, size, seconds }: FileInfo, owner: string) {
+    const copy = randomUUID();
+    await copyFile(join(this.#dir, id), join(this.#dir, copy));
+    this.#db.run('INSERT INTO files (id, owner, name, type, size, created_at, seconds) VALUES (?, ?, ?, ?, ?, ?, ?)', copy, owner, name, type, size, Date.now(), seconds);
+    return copy;
   }
 
   /** Remove files whose message is gone, or that were never sent. */

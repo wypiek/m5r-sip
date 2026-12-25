@@ -12,6 +12,7 @@ services:
       TURN_URLS: turn:${M5R_HOST:-twitter.democrat}:3478?transport=udp,turn:${M5R_HOST:-twitter.democrat}:3478?transport=tcp
       TURN_SECRET: ${TURN_SECRET:?Run ./setup.sh first}
       ADMIN_DOMAINS: ${ADMIN_DOMAINS:-}
+      SUPPORT_DOMAIN: ${SUPPORT_DOMAIN:-}
       FILE_MAX_MB: ${FILE_MAX_MB:-25}
       FILE_QUOTA_MB: ${FILE_QUOTA_MB:-1000}
       DNS_SERVERS: ${DNS_SERVERS:-1.1.1.1,8.8.8.8,9.9.9.9}

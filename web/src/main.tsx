@@ -4,10 +4,11 @@ import { createRoot } from 'react-dom/client';
 import type { Me } from '../../server/src/protocol.ts';
 import { api, ApiError } from './api.ts';
 import { Chats } from './chats.ts';
-import { summary, titleOf } from './ChatsView.tsx';
+import { summary, titleOf, type Names } from './ChatsView.tsx';
 import { useLook } from './look.ts';
 import { nativeApp, onNative, tellNative } from './native.ts';
 import { renewPush } from './notifications.ts';
+import { people } from './people.ts';
 import { Phone } from './phone.ts';
 import './style.css';
 import { Desk, DeskSignIn } from './desk/Desk.tsx';
@@ -18,7 +19,11 @@ import { unlockSound } from './sounds.ts';
 
 const phone = new Phone();
 const chats = new Chats();
-phone.onEvent = (msg) => chats.onEvent(msg);
+phone.onEvent = (msg) => {
+  if (msg.t === 'person') return people.put(msg.person);
+  if (msg.t === 'hello') people.refresh();
+  chats.onEvent(msg);
+};
 
 /** Opened through a shared link: /@alice.com */
 const linked = /^\/@([^/]+)$/.exec(decodeURIComponent(location.pathname))?.[1] ?? '';
@@ -83,9 +88,22 @@ function App() {
 
   const unread = chatState.list?.reduce((sum, c) => sum + (c.muted ? 0 : c.unread), 0) ?? 0;
   useEffect(() => {
-    document.title = state.call.phase === 'incoming' ? `${state.call.peer} is calling` : unread ? `(${unread}) M5R` : 'M5R';
+    document.title = state.call.phase === 'incoming' ? `${nameOf.full(state.call.peer)} is calling` : unread ? `(${unread}) M5R` : 'M5R';
   }, [state.call, unread]);
-  const nameOf = (d: string) => me?.contacts.find((c) => c.domain === d)?.name ?? '';
+  useSyncExternalStore(people.subscribe, people.snapshot);
+  const saved = (d: string) => me?.contacts.find((c) => c.domain === d)?.name ?? '';
+  const nameOf: Names = Object.assign((d: string) => saved(d) || people.get(d)?.name || '', {
+    full(d: string) {
+      const own = saved(d) ? '' : people.get(d)?.name;
+      if (own && d === me?.support) return own;
+      return saved(d) || (own ? `${own} (${d})` : d);
+    },
+  });
+  useEffect(() => () => people.reset(), [domain]);
+  // Our own name and picture may have been changed on another device.
+  useEffect(() => {
+    if (me) people.put({ domain: me.domain, name: me.name, photo: me.photo });
+  }, [me?.domain, me?.name, me?.photo]);
 
   // --- When this page runs inside one of the apps
   useEffect(() => onNative((msg) => {
@@ -102,12 +120,15 @@ function App() {
   }, [me === undefined, domain]);
   useEffect(() => tellNative({ t: 'unread', count: unread }), [unread]);
   const { call } = state;
-  const phase = call.phase === 'over' ? 'idle' : call.phase === 'answering' ? 'outgoing' : call.phase;
+  const phase = call.phase === 'over' ? 'idle' : call.phase === 'answering' ? 'outgoing'
+    // The apps only need to know that the microphone is in use.
+    : call.phase === 'desk' || call.phase === 'voicemail' ? 'live' : call.phase;
   const callId = 'callId' in call ? call.callId : null;
   const peer = 'peer' in call ? call.peer : '';
   const video = 'video' in call ? call.video : call.phase === 'live' && (call.remoteVideo || !!state.camera);
-  const peerName = nameOf(peer);
-  const card = nativeApp === 'desktop' ? { muted: state.muted, since: call.phase === 'live' ? call.since : null } : {};
+  const via = call.phase === 'incoming' && call.via;
+  const peerName = via ? `Support: ${nameOf.full(peer)}` : nameOf(peer) && nameOf.full(peer);
+  const card = nativeApp === 'desktop' ? { muted: state.muted, since: call.phase === 'live' || call.phase === 'desk' ? call.since : null } : {};
   useEffect(() => {
     tellNative({ t: 'call', phase, callId, peer, name: peerName, video, ...card });
   }, [phase, callId, peer, peerName, video, card.muted, card.since]);

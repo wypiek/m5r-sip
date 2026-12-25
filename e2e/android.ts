@@ -13,13 +13,18 @@ const PKG = 'uk.m5r.app';
 const APK = join(import.meta.dirname, '../apps/android/app/build/outputs/apk/debug/app-debug.apk');
 const { SHOTS } = process.env;
 /** Emulators drop off adb now and then, and are back a moment later. */
+let onReturn = () => {};
 function adbRaw(args: string[], input?: string, tries = 3): Buffer {
   try {
     return execFileSync('adb', args, { input, maxBuffer: 64 * 1024 * 1024, stdio: 'pipe' });
   } catch (err) {
-    if (tries <= 1 || !/device offline|error: closed|no devices/.test(String((err as { stderr?: Buffer }).stderr))) throw err;
+    const { status, stdout, stderr } = err as { status: number; stdout?: Buffer; stderr?: Buffer };
+    // A command cut off half way ends with 255 and not a word.
+    const lost = /device offline|error: closed|no devices/.test(String(stderr)) || (status === 255 && !stdout?.length && !stderr?.length);
+    if (tries <= 1 || !lost) throw err;
     console.log('  (lost the phone, waiting for it)');
     execFileSync('adb', ['wait-for-device'], { timeout: 30_000 });
+    onReturn();
     return adbRaw(args, input, tries - 1);
   }
 }
@@ -109,7 +114,9 @@ try {
   sh('settings put global hide_error_dialogs 1');
   sh('am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS || true');
   // Through localhost, which counts as secure, so the page may use the microphone.
-  adb('reverse', `tcp:${new URL(url).port}`, `tcp:${new URL(url).port}`);
+  const { port } = new URL(url);
+  adb('reverse', `tcp:${port}`, `tcp:${port}`);
+  onReturn = () => void execFileSync('adb', ['reverse', `tcp:${port}`, `tcp:${port}`]); // Forgotten when the connection drops.
   const prefs = `<?xml version="1.0" encoding="utf-8" standalone="yes" ?><map><string name="server">${url}</string><boolean name="askedForBattery" value="true" /></map>`;
   adbRaw(['shell', `run-as ${PKG} sh -c 'mkdir -p shared_prefs && cat > shared_prefs/m5r.xml'`], prefs);
   sh(`dumpsys deviceidle whitelist +${PKG}`);

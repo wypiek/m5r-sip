@@ -160,3 +160,44 @@ li + li > .listing { margin-top: 1px; }
 
 .on-desk :is(.toast, .hint) { left: calc(50% + 11rem); top: 3.5rem; }
 @media (prefers-reduced-motion: reduce) { .receiver, .dial { animation: none !important; } }
+
+/* --- The secretary --- */
+.desk-menu { overflow-y: auto; padding-right: 0.25rem; }
+.desk-menu p { margin-bottom: 0.5rem; color: var(--quiet); font-weight: 500; }
+.desk-menu button { display: flex; align-items: center; gap: 0.8rem; width: 100%; min-height: 2.6rem; padding: 0.25rem 0.4rem; border: 0; border-radius: 0.5rem; background: none; text-align: left; font-weight: 600; line-height: 1.25; overflow-wrap: anywhere; }
+.desk-menu button:hover { background: var(--key); }
+.desk-menu kbd { flex: none; display: grid; place-items: center; width: 1.9rem; height: 1.9rem; border-radius: 0.4rem; background: var(--ink); color: var(--body); font: inherit; font-weight: 750; }
+.keypad { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.45rem; }
+.keypad .key { min-height: 2.75rem; font-size: 1.25rem; font-weight: 700; font-stretch: 115%; }
+
+/* --- Pictures --- */
+.face { flex: none; display: inline-grid; place-items: center; width: 1.75rem; height: 1.75rem; border-radius: 0.45rem; overflow: hidden; background: color-mix(in srgb, currentColor 13%, transparent); font-weight: 700; font-size: 0.9375rem; line-height: 1; }
+.face img { width: 100%; height: 100%; object-fit: cover; }
+.listing .face { min-width: 1.75rem; }
+.portrait { display: block; margin: auto; width: min(100%, 15rem); min-height: 0; max-height: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 1.5rem; }
+.telephone[data-phase='incoming'] .portrait { animation: rattle 1.4s infinite; }
+.sender { display: flex; align-items: center; gap: 0.45rem; }
+.sender .face { width: 1.4rem; height: 1.4rem; font-size: 0.75rem; border-radius: 0.35rem; }
+.conversation > header .face { width: 2.5rem; height: 2.5rem; margin-right: 0.6rem; border-radius: 0.6rem; font-size: 1.125rem; }
+.chat-list li a { grid-template-columns: auto minmax(0, 1fr) auto; }
+.chat-list li .face { grid-row: span 2; width: 2.5rem; height: 2.5rem; border-radius: 0.6rem; font-size: 1.125rem; }
+.profile-photo { display: flex; align-items: center; gap: 1.25rem; margin-bottom: 0.75rem; }
+.profile-photo .face { width: 5.5rem; height: 5.5rem; border-radius: 1.2rem; font-size: 2.25rem; }
+.profile-photo .row-links { align-items: center; }
+.person-head { display: flex; align-items: center; gap: 1rem; }
+.person-head .face { width: 4rem; height: 4rem; border-radius: 1rem; font-size: 1.75rem; }
+.person-head > div { min-width: 0; }
+.plain li .face { width: 2.25rem; height: 2.25rem; }
+.plain li .face + span { flex: 1; }
+
+/* --- Voice messages --- */
+.voice { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; min-width: 13rem; }
+.voice progress { flex: 1; min-width: 5rem; height: 0.3rem; appearance: none; border: 0; border-radius: 1rem; overflow: hidden; background: color-mix(in srgb, currentColor 25%, transparent); }
+.voice progress::-webkit-progress-bar { background: none; }
+.voice progress::-webkit-progress-value { background: currentColor; }
+.voice progress::-moz-progress-bar { background: currentColor; }
+.voice time { min-width: 2.5rem; font-variant-numeric: tabular-nums; text-align: right; }
+.voice .icon-button { margin-left: -0.5rem; }
+.no-composer { padding: 1rem 1.5rem; border-top: 1px solid var(--line); color: var(--quiet); }
+/* Little height: a flat keypad, so that the whole menu still fits above it. */
+@media (max-height: 46rem) { .keypad { grid-template-columns: repeat(6, 1fr); } .desk-menu button { min-height: 2.3rem; } }

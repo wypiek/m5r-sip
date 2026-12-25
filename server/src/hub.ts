@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { normalizeDomain } from './domain.ts';
 import { Limiter } from './limiter.ts';
-import type { ClientMessage, EndReason, HistoryEntry, IceServer, ServerMessage } from './protocol.ts';
+import type { ClientMessage, DeskStep, EndReason, HistoryEntry, IceServer, ServerMessage } from './protocol.ts';
 import type { Session, Store } from './store.ts';
 
 /** One open socket. The hub never sees the WebSocket itself, only this. */
@@ -30,22 +30,46 @@ type Call = {
   startedAt: number;
   answeredAt: number | null;
   caller: Party;
+  /** Who is being called right now. While the secretary is talking, her domain. */
   callee: string;
+  /** What each side gets to see of the other, when that is the support domain. */
+  shown: { caller?: string; callee?: string };
+  /** What the secretary said last, if she has anything to do with this call. */
+  desk: DeskStep | null;
   /** The device that picked up. null while ringing. */
   answerer: Party | null;
   ringTimer?: NodeJS.Timeout;
 };
 
+/** A call the secretary is dealing with. */
+export type Line = { readonly id: string; readonly caller: { readonly domain: string } };
+
+/** Answers calls to the support domain, and decides what happens to them. */
+export type Operator = {
+  readonly domain: string;
+  answer(line: Line): void;
+  key(line: Line, key: string): void;
+  recorded(line: Line, file: string): void;
+  /** Whoever `ring` was calling did not pick up. */
+  unanswered(line: Line): void;
+  /** Hung up, or talking to a person now. */
+  over(line: Line, connected: boolean): void;
+};
+
 /** Reaches devices that have no socket open, through push notifications. */
 export type Pager = {
   canReach(domain: string): boolean;
-  ring(call: { id: string; from: string; to: string; video: boolean }): void;
+  /** Has an app running that is certain to ring. */
+  isListening(domain: string): boolean;
+  ring(call: Ringing): void;
   /** Stopped ringing. `missed` unless it was answered or declined. */
-  stop(call: { id: string; from: string; to: string }, missed: boolean): void;
+  stop(call: Ringing, missed: boolean): void;
   /** This device, or every device, was signed out. */
   kick(domain: string, sessionId?: string): void;
   shutdown(): void;
 };
+
+type Ringing = { id: string; from: string; to: string; video: boolean; /** The support domain, if it is putting someone through. */ via: string | null };
 
 export type HubOptions = {
   store: Store;
@@ -77,6 +101,7 @@ export class Hub {
   #busy = new Map<string, Call>();
   #dialLimit = new Limiter(15, 0.2);
   #pager: Pager | undefined;
+  operator: Operator | null = null;
 
   constructor(opts: HubOptions) {
     this.#store = opts.store;
@@ -116,7 +141,7 @@ export class Hub {
       party.graceTimer = setTimeout(() => this.#finish(call, 'lost', party), this.#graceMs);
     } else if (!call.answerer && call.callee === domain && !set.size && clean && !this.#pager?.canReach(domain)) {
       // The last ringing device went away.
-      this.#finish(call, 'no-answer', null);
+      this.#unanswered(call, 'no-answer');
     }
   }
 
@@ -157,20 +182,71 @@ export class Hub {
   }
 
   /** The call ringing at this domain right now, if any. */
-  ringingAt(domain: string) {
+  ringingAt(domain: string): Ringing | null {
     const call = this.#busy.get(domain);
-    return call && !call.answerer && call.callee === domain ? { id: call.id, from: call.caller.domain, to: domain, video: call.video } : null;
+    return call && !call.answerer && call.callee === domain ? this.#ringing(call) : null;
   }
 
   /** Say no without having a socket that takes part in calls. */
   decline(domain: string, callId: string) {
     const call = this.#calls.get(callId);
-    if (call && !call.answerer && call.callee === domain) this.#finish(call, 'declined', null);
+    if (call && !call.answerer && call.callee === domain) this.#unanswered(call, 'declined');
   }
 
   /** Drop idle rate-limit buckets. */
   prune() {
     this.#dialLimit.prune();
+  }
+
+  // --- For the secretary ----------------------------------------------------------
+
+  /** Online, and not in a call. */
+  isFree(domain: string) {
+    return !this.#busy.has(domain) && (this.#conns.has(domain) || !!this.#pager?.isListening(domain));
+  }
+
+  say(line: Line, step: DeskStep) {
+    const call = this.#calls.get(line.id);
+    if (!call || call.answerer) return;
+    call.desk = step;
+    call.caller.conn?.send(this.#deskMessage(call));
+  }
+
+  /** Call someone for the person on the line. False if there is no point in trying. */
+  ring(line: Line, to: string, shown: Call['shown'], ms: number) {
+    const call = this.#calls.get(line.id);
+    if (!call || call.answerer || this.#busy.has(to) || !(this.#conns.has(to) || this.#pager?.canReach(to))) return false;
+    call.callee = to;
+    call.shown = shown;
+    this.#startRinging(call, ms);
+    return true;
+  }
+
+  /** Give up on whoever `ring` is calling. They see a missed call. */
+  stopRinging(line: Line) {
+    const call = this.#calls.get(line.id);
+    if (call && !call.answerer) this.#backToDesk(call, 'cancelled');
+  }
+
+  /** Someone who called the secretary takes over somebody else's call with her. */
+  join(line: Line, by: Line) {
+    const [call, own] = [this.#calls.get(line.id), this.#calls.get(by.id)];
+    const conn = own?.caller.conn;
+    if (!call || call.answerer || !own || own.answerer || !conn) return false;
+    this.#backToDesk(call, 'cancelled');
+    this.#remove(own);
+    this.#log(own.caller.domain, { ...this.#facts(own), peer: own.callee, direction: 'out', outcome: 'answered' });
+    this.operator?.over(own, true);
+    call.callee = own.caller.domain;
+    call.shown = { callee: this.operator!.domain };
+    this.#busy.set(call.callee, call);
+    this.#answer(call, conn, own.ref);
+    return true;
+  }
+
+  hangUp(line: Line) {
+    const call = this.#calls.get(line.id);
+    if (call) this.#finish(call, 'ended', null);
   }
 
   // --- Messages ------------------------------------------------------------------
@@ -182,6 +258,12 @@ export class Hub {
       case 'hangup': return this.#hangup(conn, msg.callId);
       case 'signal': return this.#signal(conn, msg.callId, msg.data);
       case 'resume': return this.#resume(conn, msg.callId);
+      case 'key':
+      case 'recorded': {
+        const call = this.#calls.get(msg.callId);
+        if (!call?.desk || call.answerer || call.caller.conn !== conn) return;
+        return msg.t === 'key' ? this.operator?.key(call, msg.key) : this.operator?.recorded(call, msg.file);
+      }
       case 'visible': conn.visible = msg.visible; return;
       case 'pong': return;
     }
@@ -199,14 +281,34 @@ export class Hub {
     const current = this.#busy.get(from);
     if (current) {
       // They are ringing us right now: both people dialled at once, so just connect them.
-      if (!current.answerer && current.callee === from && current.caller.domain === to) return this.#answer(current, conn, ref);
+      const caller = current.shown.caller ?? current.caller.domain;
+      if (!current.answerer && current.callee === from && (caller === to || current.shown.callee === to)) return this.#answer(current, conn, ref);
       return refuse('already-in-call');
+    }
+
+    const startedAt = Date.now();
+    const call: Call = {
+      id: randomUUID(),
+      ref,
+      video,
+      startedAt,
+      answeredAt: null,
+      caller: { domain: from, sessionId: conn.session.id, conn, queue: [] },
+      callee: to,
+      shown: {},
+      desk: null,
+      answerer: null,
+    };
+    if (to === this.operator?.domain) {
+      call.video = false;
+      this.#calls.set(call.id, call);
+      this.#busy.set(from, call);
+      return this.operator.answer(call);
     }
 
     const target = this.#store.getAccount(to);
     if (!target) return refuse('not-found');
 
-    const startedAt = Date.now();
     const log = (owner: string, peer: string, direction: 'in' | 'out', outcome: HistoryEntry['outcome']) => {
       this.#store.addHistory(owner, { peer, direction, outcome, video, startedAt, duration: 0 });
       this.notifyChanged(owner);
@@ -226,23 +328,17 @@ export class Hub {
       return refuse('busy');
     }
 
-    const call: Call = {
-      id: randomUUID(),
-      ref,
-      video,
-      startedAt,
-      answeredAt: null,
-      caller: { domain: from, sessionId: conn.session.id, conn, queue: [] },
-      callee: to,
-      answerer: null,
-    };
-    call.ringTimer = setTimeout(() => this.#finish(call, 'no-answer', null), this.#ringMs);
     this.#calls.set(call.id, call);
     this.#busy.set(from, call);
-    this.#busy.set(to, call);
     conn.send({ t: 'calling', ref, callId: call.id });
-    this.tell(to, this.#incoming(call));
-    this.#pager?.ring({ id: call.id, from, to, video });
+    this.#startRinging(call, this.#ringMs);
+  }
+
+  #startRinging(call: Call, ms: number) {
+    this.#busy.set(call.callee, call);
+    call.ringTimer = setTimeout(() => this.#unanswered(call, 'no-answer'), ms);
+    this.tell(call.callee, this.#incoming(call));
+    this.#pager?.ring(this.#ringing(call));
   }
 
   #accept(conn: Conn, callId: string) {
@@ -261,11 +357,12 @@ export class Hub {
     for (const device of this.#conns.get(call.callee) ?? []) {
       if (device !== conn) device.send({ t: 'ended', callId: call.id, ref: null, reason: 'answered-elsewhere' });
     }
-    this.#pager?.stop({ id: call.id, from: call.caller.domain, to: call.callee }, false);
+    this.#pager?.stop(this.#ringing(call), false);
     // The answerer first: it must be ready before the caller's offer arrives.
     conn.send(this.#accepted(call, call.answerer, ref));
     // If the caller's socket is down, its `resume` will deliver this instead.
     call.caller.conn?.send(this.#accepted(call, call.caller, call.ref));
+    if (call.desk) this.operator?.over(call, true);
   }
 
   #hangup(conn: Conn, callId: string) {
@@ -273,7 +370,7 @@ export class Hub {
     if (!call) return;
     const party = this.#partyOf(call, conn);
     if (party) this.#finish(call, call.answerer ? 'ended' : 'cancelled', party);
-    else if (!call.answerer && call.callee === conn.session.domain) this.#finish(call, 'declined', null, conn);
+    else if (!call.answerer && call.callee === conn.session.domain) this.#unanswered(call, 'declined', conn);
   }
 
   #signal(conn: Conn, callId: string, data: unknown) {
@@ -295,7 +392,7 @@ export class Hub {
 
     clearTimeout(party.graceTimer);
     party.conn = conn; // The old socket may still look open to us; the new one wins.
-    if (!call.answerer) return conn.send({ t: 'calling', ref: call.ref, callId });
+    if (!call.answerer) return conn.send(call.desk ? this.#deskMessage(call) : { t: 'calling', ref: call.ref, callId });
     conn.send(this.#accepted(call, party, party === call.caller ? call.ref : null));
     for (const msg of party.queue.splice(0)) conn.send(msg);
     const other = party === call.caller ? call.answerer : call.caller;
@@ -304,8 +401,17 @@ export class Hub {
 
   // --- Helpers ---------------------------------------------------------------------
 
+  #ringing({ id, caller, callee, shown, video }: Call): Ringing {
+    return { id, from: shown.caller ?? caller.domain, to: callee, video, via: shown.callee ?? null };
+  }
+
   #incoming(call: Call): ServerMessage {
-    return { t: 'incoming', callId: call.id, from: call.caller.domain, video: call.video };
+    const { id, from, video, via } = this.#ringing(call);
+    return { t: 'incoming', callId: id, from, video, via };
+  }
+
+  #deskMessage(call: Call): ServerMessage {
+    return { t: 'desk', callId: call.id, ref: call.ref, peer: this.operator!.domain, step: call.desk! };
   }
 
   #accepted(call: Call, party: Party, ref: string | null): ServerMessage {
@@ -314,7 +420,7 @@ export class Hub {
       t: 'accepted',
       callId: call.id,
       ref,
-      peer: isCaller ? call.callee : call.caller.domain,
+      peer: isCaller ? call.shown.callee ?? call.callee : call.shown.caller ?? call.caller.domain,
       role: isCaller ? 'caller' : 'callee',
       ice: this.#ice(call.id),
     };
@@ -326,43 +432,85 @@ export class Hub {
     return null;
   }
 
+  /** Whoever is being called said no, or never answered. The secretary may still have other plans for the caller. */
+  #unanswered(call: Call, reason: 'declined' | 'no-answer', decliner?: Conn) {
+    if (!call.desk) return this.#finish(call, reason, null, decliner);
+    this.#backToDesk(call, reason, decliner);
+    this.operator?.unanswered(call);
+  }
+
+  /** Stop ringing someone for the secretary, and hand the call back to her. */
+  #backToDesk(call: Call, reason: 'declined' | 'no-answer' | 'cancelled', decliner?: Conn) {
+    if (!this.operator || call.callee === this.operator.domain) return;
+    this.#quiet(call, reason, decliner);
+    this.#busy.delete(call.callee);
+    this.#logCallee(call, reason);
+    call.callee = this.operator.domain;
+    call.shown = {};
+  }
+
+  /** Make every device that is ringing for this call stop. */
+  #quiet(call: Call, reason: EndReason, decliner?: Conn) {
+    clearTimeout(call.ringTimer);
+    for (const device of this.#conns.get(call.callee) ?? []) {
+      if (device !== decliner) device.send({ t: 'ended', callId: call.id, ref: null, reason: reason === 'declined' ? 'answered-elsewhere' : 'cancelled' });
+    }
+    this.#pager?.stop(this.#ringing(call), reason !== 'declined');
+  }
+
+  #facts(call: Call) {
+    const since = call.desk ? call.startedAt : call.answeredAt;
+    return { video: call.video, startedAt: call.startedAt, duration: since ? Math.round((Date.now() - since) / 1000) : 0 };
+  }
+
+  #log(owner: string, entry: Omit<HistoryEntry, 'id'>) {
+    this.#store.addHistory(owner, entry);
+    this.notifyChanged(owner);
+  }
+
+  #logCallee(call: Call, reason: EndReason) {
+    if (call.callee === this.operator?.domain) return;
+    this.#log(call.callee, {
+      video: call.video,
+      startedAt: call.startedAt,
+      duration: call.answeredAt ? Math.round((Date.now() - call.answeredAt) / 1000) : 0,
+      peer: call.shown.caller ?? call.caller.domain,
+      direction: 'in',
+      outcome: call.answerer ? 'answered' : reason === 'declined' ? 'declined' : 'missed',
+    });
+  }
+
+  #remove(call: Call) {
+    clearTimeout(call.ringTimer);
+    clearTimeout(call.caller.graceTimer);
+    clearTimeout(call.answerer?.graceTimer);
+    this.#calls.delete(call.id);
+    this.#busy.delete(call.caller.domain);
+    // The secretary takes any number of calls at once, so she is never in this list.
+    this.#busy.delete(call.callee);
+  }
+
   /**
    * End a call, tell everyone, and write both histories.
    * `by` is the party that caused it, which already knows; `decliner` likewise.
    */
   #finish(call: Call, reason: EndReason, by: Party | null, decliner?: Conn) {
-    if (!this.#calls.delete(call.id)) return;
-    clearTimeout(call.ringTimer);
-    clearTimeout(call.caller.graceTimer);
-    clearTimeout(call.answerer?.graceTimer);
-    this.#busy.delete(call.caller.domain);
-    this.#busy.delete(call.callee);
+    if (!this.#calls.has(call.id)) return;
+    this.#remove(call);
 
-    const ended = (r: EndReason): ServerMessage => ({ t: 'ended', callId: call.id, ref: null, reason: r });
-    if (by !== call.caller) call.caller.conn?.send(ended(reason));
-    if (call.answerer) {
-      if (by !== call.answerer) call.answerer.conn?.send(ended(reason));
-    } else {
-      for (const device of this.#conns.get(call.callee) ?? []) {
-        if (device !== decliner) device.send(ended(reason === 'declined' ? 'answered-elsewhere' : 'cancelled'));
-      }
-    }
+    const ended: ServerMessage = { t: 'ended', callId: call.id, ref: null, reason };
+    if (by !== call.caller) call.caller.conn?.send(ended);
+    if (!call.answerer) this.#quiet(call, reason, decliner);
+    else if (by !== call.answerer) call.answerer.conn?.send(ended);
 
-    if (!call.answerer) this.#pager?.stop({ id: call.id, from: call.caller.domain, to: call.callee }, reason !== 'declined');
-
-    const base = {
-      video: call.video,
-      startedAt: call.startedAt,
-      duration: call.answeredAt ? Math.round((Date.now() - call.answeredAt) / 1000) : 0,
-    };
-    let out: HistoryEntry['outcome'] = 'cancelled';
-    let into: HistoryEntry['outcome'] = 'missed';
-    if (call.answerer) out = into = 'answered';
-    else if (reason === 'declined') out = into = 'declined';
-    else if (reason === 'no-answer') out = 'no-answer';
-    this.#store.addHistory(call.caller.domain, { ...base, peer: call.callee, direction: 'out', outcome: out });
-    this.#store.addHistory(call.callee, { ...base, peer: call.caller.domain, direction: 'in', outcome: into });
-    this.notifyChanged(call.caller.domain);
-    this.notifyChanged(call.callee);
+    let outcome: HistoryEntry['outcome'] = 'cancelled';
+    if (call.answerer || call.desk) outcome = 'answered';
+    else if (reason === 'declined' || reason === 'no-answer') outcome = reason;
+    this.#log(call.caller.domain, {
+      ...this.#facts(call), direction: 'out', outcome,
+      peer: call.desk && !call.answerer ? this.operator!.domain : call.shown.callee ?? call.callee,
+    });
+    this.#logCallee(call, reason);
+    if (call.desk && !call.answerer) this.operator?.over(call, false);
   }
 }

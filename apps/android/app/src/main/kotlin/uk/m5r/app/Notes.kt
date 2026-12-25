@@ -7,9 +7,9 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
-import android.media.RingtoneManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.Person
+import androidx.core.net.toUri
 
 /** Every notification the app shows. */
 class Notes(private val context: Context) {
@@ -18,9 +18,11 @@ class Notes(private val context: Context) {
 
     init {
         val ringtone = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE).build()
+        // Android never lets an app change the sound of a channel, so a new ringtone takes a new one.
+        manager.deleteNotificationChannel("calls")
         manager.createNotificationChannels(listOf(
             channel(CALLS, "Incoming calls", NotificationManager.IMPORTANCE_HIGH) {
-                setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE), ringtone)
+                setSound("android.resource://${context.packageName}/raw/ringtone".toUri(), ringtone)
                 vibrationPattern = longArrayOf(0, 800, 600, 800, 600)
                 enableVibration(true)
             },
@@ -130,7 +132,7 @@ class Notes(private val context: Context) {
         private const val RING_ID = 2
         private const val MISSED_ID = 3
         private const val MESSAGE_ID = 4
-        private const val CALLS = "calls"
+        private const val CALLS = "calls-2"
         private const val MESSAGES = "messages"
         private const val MISSED = "missed"
         private const val LINE = "line"

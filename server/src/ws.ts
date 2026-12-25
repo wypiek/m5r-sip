@@ -44,6 +44,10 @@ export function parseMessage(raw: string): ClientMessage | null {
       return id(m.callId) ? { t: m.t, callId: m.callId } : null;
     case 'signal':
       return id(m.callId) && typeof m.data === 'object' && m.data !== null ? { t: 'signal', callId: m.callId, data: m.data } : null;
+    case 'key':
+      return id(m.callId) && typeof m.key === 'string' && /^[0-9*#]$/.test(m.key) ? { t: 'key', callId: m.callId, key: m.key } : null;
+    case 'recorded':
+      return id(m.callId) && id(m.file) ? { t: 'recorded', callId: m.callId, file: m.file } : null;
     case 'visible':
       return { t: 'visible', visible: m.visible === true };
     case 'pong':

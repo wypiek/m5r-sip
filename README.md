@@ -90,6 +90,15 @@ change `M5R_HOST` in `.env` and the name in the `Caddyfile`.
 A shield icon then appears at the top. There you can make the server invite-only, create invite links, see
 who has an account, and ban domains. Banning `example.com` also covers everything under it.
 
+**Support.** `support.<your server>` is answered by a secretary: a recorded voice with a menu for the keypad. It needs no
+DNS record or account. Callers can be put through to staff, leave a voice message, or hang up. Admins are staff, and you
+add others on the admin page. Staff are rung one after another, and callers only ever see the support domain. If nobody
+picks up, the caller is put on hold for three minutes.
+
+When staff call the support domain themselves, they get a menu to pick up callers on hold, call people back from the
+support domain, turn their own support calls on or off, and open or close support. Voice messages arrive in
+Chats, for one staff member who is there, or for all of them if nobody is. To use another domain or none, set `SUPPORT_DOMAIN` in `.env`.
+
 **Backups.** M5R copies its database once a day and keeps a week of copies. They are on the same disk, so
 fetch them now and then: `docker compose cp app:/data/backups ./backups`. Attachments are not in there; they are
 in `/data/files`. To restore:
@@ -117,6 +126,13 @@ takes it. Nothing about either side's network is shared until the call is answer
 are encrypted and go directly between the browsers, or through the relay, which can't read them. A call
 survives losing the connection for up to 20 seconds. The browsers rely on the server to introduce them
 honestly. To check, compare the safety code under Options during a call.
+
+**Support calls.** There is no audio on the server. The caller's own device plays the recordings, records messages and
+sends the keys; the server only decides what comes next. Once put through, it is a call like any other. The voice is
+[Kokoro](https://huggingface.co/hexgrad/Kokoro-82M). To change what it says, edit `server/src/clips.ts` and run `scripts/voice.py`.
+
+**Names and pictures.** People choose their own, so anyone can pick any name. That is why M5R always shows the domain
+with it, unless you saved that person under a name of your own.
 
 **Messages.** They are stored on the server so that every device can load them, and **are not end-to-end
 encrypted**: whoever runs the server could read them. Notifications are encrypted on their way through Google's, Mozilla's,

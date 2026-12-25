@@ -1,21 +1,27 @@
-import { ArrowLeft, BellOff, Download, Info, Paperclip, Phone as PhoneIcon, SendHorizontal, SquarePen, Trash2, Video, X } from 'lucide-react';
+import { ArrowLeft, BellOff, Download, Info, Paperclip, Phone as PhoneIcon, SendHorizontal, SquarePen, Trash2, Users, Video, X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Chat, FileInfo, Me, Message } from '../../server/src/protocol.ts';
 import { api } from './api.ts';
 import { ChatInfo, NewGroup } from './ChatInfo.tsx';
+import { Face } from './Face.tsx';
 import { pathOf, type Chats, type ChatsState, type Pending } from './chats.ts';
 import type { Phone } from './phone.ts';
 import { go, linkTo } from './router.ts';
-import { when, type Act } from './ui.tsx';
+import { duration, when, type Act } from './ui.tsx';
+import { Voice } from './Voice.tsx';
 
-export type Names = (domain: string) => string;
+/**
+ * A name to show next to the domain, or ''. Where there is no room for the
+ * domain, `full` is the one to use: people can call themselves anything.
+ */
+export type Names = { (domain: string): string; full(domain: string): string };
 type Common = { me: Me; chats: Chats; state: ChatsState; nameOf: Names; act: Act };
 
-export const titleOf = (chat: Chat, nameOf: Names) => (chat.kind === 'group' ? chat.name : nameOf(chat.peer!) || chat.peer!);
+export const titleOf = (chat: Chat, nameOf: Names) => (chat.kind === 'group' ? chat.name : nameOf.full(chat.peer!));
 
 function eventText({ event, sender, body }: Message, me: string, nameOf: Names) {
-  const who = (d: string) => (d === me ? 'You' : nameOf(d) || d);
-  const whom = (d: string) => (d === me ? 'you' : nameOf(d) || d);
+  const who = (d: string) => (d === me ? 'You' : nameOf.full(d));
+  const whom = (d: string) => (d === me ? 'you' : nameOf.full(d));
   switch (event) {
     case 'created': return `${who(sender)} created the group`;
     case 'renamed': return `${who(sender)} named the group “${body}”`;
@@ -29,9 +35,9 @@ function eventText({ event, sender, body }: Message, me: string, nameOf: Names) 
 
 export function summary(m: Message, chat: Chat, me: string, nameOf: Names) {
   if (m.event) return eventText(m, me, nameOf);
-  const text = m.deleted ? 'Message deleted' : m.body || (m.files.length === 1 ? m.files[0]!.name : `${m.files.length} files`);
+  const text = m.deleted ? 'Message deleted' : m.body || (m.files[0]?.seconds ? `Voice message (${duration(m.files[0].seconds)})` : m.files.length === 1 ? m.files[0]!.name : `${m.files.length} files`);
   if (m.sender === me) return `You: ${text}`;
-  return chat.kind === 'group' ? `${nameOf(m.sender) || m.sender}: ${text}` : text;
+  return chat.kind === 'group' ? `${nameOf.full(m.sender)}: ${text}` : text;
 }
 
 export function ChatsView({ path, phone, ...common }: Common & { path: string; phone: Phone }) {
@@ -54,7 +60,8 @@ export function ChatsView({ path, phone, ...common }: Common & { path: string; p
           {state.list?.map((c) => (
             <li key={c.id}>
               <a {...linkTo(pathOf(c))} aria-current={c === chat ? 'page' : undefined}>
-                <span className="chat-title">{titleOf(c, nameOf)}{c.muted && <BellOff size={15} aria-label="Muted" />}</span>
+                {c.peer ? <Face domain={c.peer} name={nameOf(c.peer)} /> : <span className="face" aria-hidden="true"><Users size={18} /></span>}
+                <span className="chat-title"><span>{titleOf(c, nameOf)}</span>{c.muted && <BellOff size={15} aria-label="Muted" />}</span>
                 {c.last && <time dateTime={new Date(c.last.sentAt).toISOString()}>{when(c.last.sentAt)}</time>}
                 <span className="chat-last">{c.last && summary(c.last, c, me.domain, nameOf)}</span>
                 {c.unread > 0 && <span className="badge" aria-label={`${c.unread} unread`}>{c.unread > 99 ? '99+' : c.unread}</span>}
@@ -87,7 +94,7 @@ function Conversation({ param, chat, phone, me, chats, state, nameOf, act }: Com
   const thread = id ? state.threads[id] : undefined;
   const messages = thread?.messages ?? [];
   const pending = state.pending.filter((p) => p.key === id || p.key === `@${peer}`);
-  const title = chat ? titleOf(chat, nameOf) : nameOf(peer!) || peer!;
+  const title = chat?.kind === 'group' ? chat.name : nameOf(peer!) || peer!;
   const last = messages.at(-1)?.id;
 
   useEffect(() => {
@@ -149,12 +156,13 @@ function Conversation({ param, chat, phone, me, chats, state, nameOf, act }: Com
     <section className="conversation" aria-label={title}>
       <header>
         <a className="icon-button back" {...linkTo('/chats')} aria-label="Back to chats"><ArrowLeft size={22} /></a>
+        {peer && <Face domain={peer} name={nameOf(peer)} />}
         <div className="conversation-title">
           <h2>{title}</h2>
           <p>{chat?.kind === 'group' ? `${chat.members.length} ${chat.members.length === 1 ? 'person' : 'people'}` : title !== peer && peer}</p>
         </div>
         {peer && <button className="icon-button go" onClick={() => phone.dial(peer, false)} aria-label={`Call ${title}`}><PhoneIcon size={21} /></button>}
-        {peer && <button className="icon-button go" onClick={() => phone.dial(peer, true)} aria-label={`Video call ${title}`}><Video size={23} /></button>}
+        {peer && peer !== me.support && <button className="icon-button go" onClick={() => phone.dial(peer, true)} aria-label={`Video call ${title}`}><Video size={23} /></button>}
         {chat && <button className="icon-button" onClick={() => setInfo(true)} aria-label="Chat details"><Info size={22} /></button>}
       </header>
 
@@ -171,7 +179,7 @@ function Conversation({ param, chat, phone, me, chats, state, nameOf, act }: Com
                 {newDay && <p className="day">{dayName(m.sentAt)}</p>}
                 {m.event ? <p className={`event ${m.event}`}>{eventText(m, me.domain, nameOf)}</p> : (
                   <div className={`message${mine ? ' mine' : ''}${follows ? ' follows' : ''}`}>
-                    {!mine && !follows && chat?.kind === 'group' && <p className="sender">{nameOf(m.sender) || m.sender}</p>}
+                    {!mine && !follows && chat?.kind === 'group' && <p className="sender"><Face domain={m.sender} name={nameOf(m.sender)} />{nameOf.full(m.sender)}</p>}
                     <div className="bubble-row">
                       <div className={m.deleted ? 'bubble deleted' : 'bubble'}>
                         {m.deleted ? 'Message deleted' : <>{m.files.map((f) => <Attachment key={f.id} file={f} />)}{m.body && <p><Linked text={m.body} /></p>}</>}
@@ -190,7 +198,7 @@ function Conversation({ param, chat, phone, me, chats, state, nameOf, act }: Com
         </div>
       </div>
 
-      <Composer key={param} draftKey={peer ? `@${peer}` : id!} onSend={send} />
+      {peer === me.support ? <p className="no-composer">Nobody reads answers written here. To help someone, call {peer}.</p> : <Composer key={param} draftKey={peer ? `@${peer}` : id!} onSend={send} />}
       {info && chat && <ChatInfo me={me} chat={chat} nameOf={nameOf} act={act} chats={chats} onClose={() => setInfo(false)} />}
     </section>
   );
@@ -238,6 +246,7 @@ function Picture({ file, url }: { file: FileInfo; url: string }) {
 
 function Attachment({ file }: { file: FileInfo }) {
   const url = `/api/files/${file.id}`;
+  if (file.seconds) return <Voice url={url} seconds={file.seconds} />;
   if (/^image\/(png|jpeg|gif|webp|avif)$/.test(file.type)) {
     return <Picture file={file} url={url} />;
   }

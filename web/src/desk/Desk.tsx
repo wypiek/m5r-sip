@@ -4,6 +4,7 @@ import type { HistoryEntry, Me } from '../../../server/src/protocol.ts';
 import { Admin } from '../Admin.tsx';
 import { api } from '../api.ts';
 import type { Chats, ChatsState } from '../chats.ts';
+import { Face } from '../Face.tsx';
 import { ChatsView, dayName, sameDay, type Names } from '../ChatsView.tsx';
 import { look } from '../look.ts';
 import { nativeApp, type MenuItem } from '../native.ts';
@@ -54,9 +55,9 @@ export function Desk({ me, phone, chats, state, chatState, unread, path, act, na
         <Notices me={me} />
         {path.startsWith('/chats') ? <ChatsView {...{ path, me, chats, phone, nameOf, act }} state={chatState} />
           : path === '/calls' ? <Calls {...book} nameOf={nameOf} />
-            : path === '/settings' ? <Settings me={me} act={act} onClose={() => go('/')} />
+            : path === '/settings' ? <Settings me={me} act={act} onClose={() => go('/')} onCall={(d) => phone.dial(d, false)} />
               : path === '/admin' && me.admin ? <Admin act={act} />
-                : <People {...book} filter={typed ? query.toLowerCase() : ''} />}
+                : <People {...book} nameOf={nameOf} filter={typed ? query.toLowerCase() : ''} />}
       </div>
       <nav className="tabs" aria-label="Address book">
         {tab('/', 'People')}
@@ -136,11 +137,12 @@ function Listing({ domain, children, book, video = false }: { domain: string; ch
   );
 }
 
-export function People({ filter, ...book }: Book & { filter: string }) {
+export function People({ filter, nameOf, ...book }: Book & { filter: string; nameOf: Names }) {
   const { me } = book;
-  const matches = me.contacts.filter((c) => c.domain.includes(filter) || c.name.toLowerCase().includes(filter));
-  const letters = new Map<string, Me['contacts']>();
-  const sorted = (matches.length ? matches : me.contacts).toSorted((a, b) => (a.name || a.domain).localeCompare(b.name || b.domain));
+  const contacts = me.contacts.map((c) => ({ domain: c.domain, name: nameOf(c.domain) }));
+  const matches = contacts.filter((c) => c.domain.includes(filter) || c.name.toLowerCase().includes(filter));
+  const letters = new Map<string, typeof contacts>();
+  const sorted = (matches.length ? matches : contacts).toSorted((a, b) => (a.name || a.domain).localeCompare(b.name || b.domain));
   for (const c of sorted) {
     const letter = (c.name || c.domain)[0]!.toUpperCase();
     letters.set(letter, [...(letters.get(letter) ?? []), c]);
@@ -156,14 +158,14 @@ export function People({ filter, ...book }: Book & { filter: string }) {
             <ul>
               {people.map((c) => (
                 <Listing key={c.domain} domain={c.domain} book={book}>
-                  <b>{c.name || c.domain}</b>{c.name && <><i /><span>{c.domain}</span></>}
+                  <Face domain={c.domain} name={c.name} /><b>{c.name || c.domain}</b>{c.name && <><i /><span>{c.domain}</span></>}
                 </Listing>
               ))}
             </ul>
           </section>
         ))}
       </div>
-      <Card {...book} />
+      <Card {...book} nameOf={nameOf} />
     </main>
   );
 }
@@ -190,7 +192,7 @@ export function Calls({ nameOf, ...book }: Book & { nameOf: Names }) {
                 return (
                   <Listing key={h.id} domain={h.peer} book={book} video={h.video}>
                     <Arrow size={16} aria-label={h.direction === 'in' ? 'Incoming' : 'Outgoing'} />
-                    <b>{nameOf(h.peer) || h.peer}</b><i />
+                    <b>{nameOf.full(h.peer)}</b><i />
                     <span className={h.outcome === 'missed' ? 'missed' : ''}>{OUTCOME[h.outcome] || duration(h.duration)}</span>
                     <time dateTime={new Date(h.startedAt).toISOString()}>{new Date(h.startedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</time>
                   </Listing>
@@ -200,23 +202,24 @@ export function Calls({ nameOf, ...book }: Book & { nameOf: Names }) {
           </section>
         ))}
       </div>
-      <Card {...book} />
+      <Card {...book} nameOf={nameOf} />
     </main>
   );
 }
 
 /** The index card of whoever is on the phone's display. */
-function Card({ me, act, chosen }: Book) {
+function Card({ me, act, chosen, nameOf }: Book & { nameOf: Names }) {
   const domain = chosen.toLowerCase();
   const contact = me.contacts.find((c) => c.domain === domain);
   const [name, setName] = useState('');
-  useEffect(() => setName(contact?.name ?? ''), [domain, contact?.name]);
+  const own = nameOf(domain);
+  useEffect(() => setName(own), [domain, own]);
   if (!/^[^.]+(\.[^.]+)+$/.test(domain) || domain === me.domain) return null;
   const blocked = me.blocks.includes(domain);
   return (
     <form className="card" onSubmit={(e) => { e.preventDefault(); void act(api.putContact(domain, name)); }}>
       <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Name" aria-label={`Name for ${domain}`} maxLength={80} />
-      <button className="button small" disabled={!!contact && name === contact.name}>{contact ? 'Rename' : 'Add to book'}</button>
+      <button className="button small" disabled={!!contact && name === own}>{contact ? 'Rename' : 'Add to book'}</button>
       {contact && <button type="button" className="text-button" onClick={() => act(api.deleteContact(domain))}>Remove</button>}
       <button type="button" className="text-button" onClick={() => act(blocked ? api.unblock(domain) : api.block(domain))}>{blocked ? 'Unblock' : 'Block'}</button>
     </form>

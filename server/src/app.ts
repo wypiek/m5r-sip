@@ -12,18 +12,20 @@ import { DnsVerifier } from './dns.ts';
 import { normalizeDomain, recordName, recordValue } from './domain.ts';
 import { UserError } from './errors.ts';
 import { Files } from './files.ts';
-import { Hub, type HubOptions } from './hub.ts';
+import { Hub, type HubOptions, type Pager } from './hub.ts';
 import { Limiter } from './limiter.ts';
 import { registerPages } from './pages.ts';
 import type { Chat, ChatEvent, Claim, ClaimCheck, DnsRecord, Info, Me, Message, PushPayload } from './protocol.ts';
 import { Push, type PushOptions } from './push.ts';
 import { adminRoutes, isInviteOnly } from './routes/admin.ts';
 import { chatRoutes } from './routes/chats.ts';
+import { peopleRoutes } from './routes/people.ts';
+import { Secretary, type SecretaryOptions } from './secretary.ts';
 import { RELEASE_AFTER, SESSION_TTL, type Session, Store } from './store.ts';
 import { iceServers } from './turn.ts';
 import { attachWebSocket } from './ws.ts';
 
-export type AppOptions = Pick<HubOptions, 'ringMs' | 'graceMs'> & { logger?: boolean; allowPush?: PushOptions['allow']; alertPingMs?: number };
+export type AppOptions = Pick<HubOptions, 'ringMs' | 'graceMs'> & Pick<SecretaryOptions, 'staffRingMs' | 'holdMs'> & { logger?: boolean; allowPush?: PushOptions['allow']; alertPingMs?: number };
 
 const RECHECK_EVERY = 12 * 3600_000;
 
@@ -43,6 +45,8 @@ const EVENT_TEXT: Partial<Record<ChatEvent, string>> = { created: 'added you to 
 function preview({ event, body, files }: Message) {
   if (event) return EVENT_TEXT[event] ?? '';
   if (body) return body.length > 200 ? `${body.slice(0, 200)}…` : body;
+  const seconds = files[0]!.seconds;
+  if (seconds) return `Voice message (${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')})`;
   return files.length === 1 ? `Sent ${files[0]!.name}` : `Sent ${files.length} files`;
 }
 
@@ -57,10 +61,17 @@ export async function buildApp(cfg: Config, opts: AppOptions = {}) {
   });
   const RING_TTL = Math.ceil((opts.ringMs ?? 45_000) / 1000);
   const topic = (callId: string) => callId.replaceAll('-', '');
-  const callAlert = ({ id, from, to, video }: { id: string; from: string; to: string; video: boolean }): PushPayload =>
-    ({ type: 'call', callId: id, from, name: store.contactName(to, from), video });
+  /** What `me` calls them. A name they picked themselves always comes with the domain, because it could be anyone's. */
+  const nameFor = (me: string, domain: string) => {
+    const saved = store.contactName(me, domain);
+    const own = saved ? '' : store.people(me, [domain])[0]?.name;
+    return saved || (own ? `${own} (${domain})` : '');
+  };
+  const callerName = (me: string, from: string, via: string | null) => (via ? `Support: ${nameFor(me, from) || from}` : nameFor(me, from));
+  const callAlert = ({ id, from, to, video, via }: Parameters<Pager['ring']>[0]): PushPayload =>
+    ({ type: 'call', callId: id, from, name: callerName(to, from, via), video });
   const messageAlert = (domain: string, message: Message, chat: Pick<Chat, 'kind' | 'name'>): PushPayload => {
-    const sender = store.contactName(domain, message.sender) || message.sender;
+    const sender = nameFor(domain, message.sender) || message.sender;
     const text = chat.kind === 'group'
       ? { title: chat.name, body: `${sender}${message.event ? ' ' : ': '}${preview(message)}` }
       : { title: sender, body: preview(message) };
@@ -70,7 +81,7 @@ export async function buildApp(cfg: Config, opts: AppOptions = {}) {
   const missedAlerts = (domain: string, since: number) => {
     const alerts: PushPayload[] = store.history(domain)
       .filter((h) => h.direction === 'in' && h.outcome === 'missed' && h.startedAt + h.duration * 1000 > since)
-      .map((h) => ({ type: 'call-over', callId: `missed-${h.id}`, from: h.peer, name: store.contactName(domain, h.peer), missed: true }));
+      .map((h) => ({ type: 'call-over', callId: `missed-${h.id}`, from: h.peer, name: nameFor(domain, h.peer), missed: true }));
     for (const chat of chats.list(domain)) {
       if (chat.unread && !chat.muted && chat.last && !chat.last.deleted && chat.last.sender !== domain && chat.last.sentAt > since) {
         alerts.push(messageAlert(domain, chat.last, chat));
@@ -82,20 +93,29 @@ export async function buildApp(cfg: Config, opts: AppOptions = {}) {
     store, ice: (id) => iceServers(cfg, id), ringMs: opts.ringMs, graceMs: opts.graceMs,
     pager: {
       canReach: (domain) => push.canReach(domain),
+      isListening: (domain) => push.isListening(domain),
       ring: (call) =>
         push.send(call.to, callAlert(call), { ttl: RING_TTL, topic: topic(call.id), skip: hub.watching(call.to) }),
-      stop: ({ id, from, to }, missed) =>
-        push.send(to, { type: 'call-over', callId: id, from, name: store.contactName(to, from), missed }, { ttl: missed ? 24 * 3600 : RING_TTL, topic: topic(id), skip: hub.watching(to) }),
+      stop: ({ id, from, to, via }, missed) =>
+        push.send(to, { type: 'call-over', callId: id, from, name: callerName(to, from, via), missed }, { ttl: missed ? 24 * 3600 : RING_TTL, topic: topic(id), skip: hub.watching(to) }),
       kick: (domain, sessionId) => push.kick(domain, sessionId),
       shutdown: () => push.shutdown(),
     },
   });
   const chats = new Chats({
-    db, store,
+    db, store, support: cfg.supportDomain,
     tell: (domain, msg) => hub.tell(domain, msg),
     notify: (domain, message, chat) =>
       push.send(domain, messageAlert(domain, message, chat), { ttl: 7 * 24 * 3600, skip: hub.watching(domain) }),
   });
+  store.reserve(cfg.supportDomain, 'M5R support');
+  const secretary = cfg.supportDomain ? new Secretary({
+    domain: cfg.supportDomain, adminDomains: cfg.adminDomains, store, hub, files,
+    post: (to, body, attached) => chats.post(cfg.supportDomain!, to, body, attached),
+    onError: (err) => app.log.error(err, 'could not deliver a voice message'),
+    staffRingMs: opts.staffRingMs, holdMs: opts.holdMs,
+  }) : null;
+  hub.operator = secretary;
   const writes = new Limiter(40, 2);
 
   const secure = cfg.publicOrigin.startsWith('https:');
@@ -151,6 +171,7 @@ export async function buildApp(cfg: Config, opts: AppOptions = {}) {
   /** Coming back to a domain that is already here never takes an invite. */
   const needsInvite = (domain: string) => isInviteOnly(store) && !store.getAccount(domain) && !cfg.adminDomains.includes(domain);
   const refuseBanned = (domain: string) => {
+    if (domain === cfg.supportDomain) throw new UserError(`${domain} belongs to this server.`, 403);
     if (store.isBanned(domain)) throw new UserError(`${domain} can't be used on this server.`, 403);
   };
 
@@ -204,6 +225,9 @@ export async function buildApp(cfg: Config, opts: AppOptions = {}) {
       signIn(reply, req.cookies[cookieName]!); // slide the cookie's expiry along with the session's
       return {
         domain,
+        name: account.name,
+        photo: store.person(domain).photo,
+        support: cfg.supportDomain,
         admin: cfg.adminDomains.includes(domain),
         push: push.isOn(id),
         callPolicy: account.callPolicy,
@@ -243,7 +267,9 @@ export async function buildApp(cfg: Config, opts: AppOptions = {}) {
 
     const me = (req: FastifyRequest) => session(req).domain;
     chatRoutes(api, { chats, files, me, writes });
-    await api.register(async (scope) => adminRoutes(scope, { store, hub, adminDomains: cfg.adminDomains, me }));
+    await api.register(async (scope) => adminRoutes(scope, { store, hub, secretary, adminDomains: cfg.adminDomains, me }));
+
+    peopleRoutes(api, { store, hub, me });
 
     api.post('/api/link-codes', async (req) => store.createLinkCode(session(req).domain));
 
@@ -347,5 +373,5 @@ export async function buildApp(cfg: Config, opts: AppOptions = {}) {
   });
   app.addHook('onClose', async () => db.close());
 
-  return { app, db, store, hub, files, recheckDomains, housekeep };
+  return { app, db, store, hub, files, secretary, recheckDomains, housekeep };
 }

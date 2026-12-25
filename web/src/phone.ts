@@ -1,25 +1,37 @@
-import type { ClientMessage, EndReason, ServerMessage } from '../../server/src/protocol.ts';
+import type { ClientMessage, DeskStep, EndReason, ServerMessage } from '../../server/src/protocol.ts';
+import { api } from './api.ts';
 import { nativeApp } from './native.ts';
 import { Peer } from './peer.ts';
 import { Socket } from './socket.ts';
-import { play, stopSound } from './sounds.ts';
+import { keyTone, play, say, stopSound } from './sounds.ts';
+import { LONGEST_MESSAGE, Tape } from './tape.ts';
 
-export type OverReason = EndReason | 'offline' | 'mic-blocked' | 'mic-missing' | 'no-media' | 'failed';
+export type OverReason = EndReason | 'offline' | 'mic-blocked' | 'mic-missing' | 'no-media' | 'failed' | 'sent';
+/** After these, the caller may want to leave a message. */
+export const CAN_LEAVE_MESSAGE: OverReason[] = ['no-answer', 'busy', 'unavailable', 'declined'];
 
 export type CallState =
   | { phase: 'idle' }
   /** `callId` is null until the server confirms it is ringing. */
   | { phase: 'outgoing'; peer: string; video: boolean; ref: string; callId: string | null }
-  | { phase: 'incoming'; peer: string; video: boolean; callId: string }
+  | { phase: 'incoming'; peer: string; video: boolean; callId: string; /** Put through by the support domain. */ via: string | null }
   /** Picked up; waiting for the microphone and the server. */
   | { phase: 'answering'; peer: string; video: boolean; callId: string }
   | { phase: 'live'; peer: string; callId: string; since: number | null; connected: boolean; remoteVideo: boolean; remote: MediaStream }
-  | { phase: 'over'; peer: string; reason: OverReason };
+  /** Talking to the secretary of the support domain. */
+  | { phase: 'desk'; peer: string; callId: string; ref: string; since: number; step: DeskStep }
+  /** Leaving a message for someone who did not answer. */
+  | { phase: 'voicemail'; peer: string }
+  | { phase: 'over'; peer: string; reason: OverReason; /** Instead of the usual text. */ note?: string };
+
+/** A voice message being made. */
+export type TapeState = { stage: 'recording' | 'sending' | 'failed'; since: number; problem: string };
 
 export type PhoneState = {
   online: boolean;
   call: CallState;
   muted: boolean;
+  tape: TapeState | null;
   /** Our own camera, while it is on. */
   camera: MediaStream | null;
   /** The front camera, whose picture is shown mirrored. */
@@ -39,7 +51,7 @@ function savedDevices(): Devices {
   }
 }
 
-type Ringing = { callId: string; peer: string; video: boolean };
+type Ringing = { callId: string; peer: string; video: boolean; via: string | null };
 
 function mediaProblem(err: unknown): OverReason {
   const name = err instanceof Error ? err.name : '';
@@ -55,9 +67,16 @@ const camera = (devices: Devices, selfie: boolean) => navigator.mediaDevices.get
 const microphone = async (devices: Devices) =>
   (await navigator.mediaDevices.getUserMedia({ audio: devices.mic ? { deviceId: { ideal: devices.mic } } : true })).getAudioTracks()[0]!;
 
+/** Also over as soon as `signal` says so. */
+const sleep = (ms: number, signal: AbortSignal) => new Promise<void>((done) => {
+  if (signal.aborted) return done();
+  const timer = setTimeout(done, ms);
+  signal.addEventListener('abort', () => { clearTimeout(timer); done(); }, { once: true });
+});
+
 /** Everything about being on the phone, outside React. Subscribe with `useSyncExternalStore`. */
 export class Phone {
-  state: PhoneState = { online: false, call: { phase: 'idle' }, muted: false, camera: null, selfie: true, devices: savedDevices() };
+  state: PhoneState = { online: false, call: { phase: 'idle' }, muted: false, tape: null, camera: null, selfie: true, devices: savedDevices() };
   /** Everything that is not about calls. */
   onEvent: (msg: ServerMessage) => void = () => {};
   /** The service worker shows notifications, so the page should not. */
@@ -77,6 +96,10 @@ export class Phone {
   /** Answer this call as soon as it rings here. */
   #answerNext = '';
   #overTimer = 0;
+  /** Cuts off whatever is being said or recorded. */
+  #talk = new AbortController();
+  #tape: Tape | null = null;
+  #recorded: Awaited<ReturnType<Tape['stop']>> | null = null;
   #wakeLock: WakeLockSentinel | null = null;
 
   constructor() {
@@ -148,11 +171,63 @@ export class Phone {
     else this.#answerNext = callId;
   }
 
+  /** Press a key while talking to the secretary. */
+  press(key: string) {
+    const { call } = this.state;
+    if (call.phase !== 'desk') return;
+    keyTone(key);
+    if (call.step.keys.some((k) => k.key === key)) this.#send({ t: 'key', callId: call.callId, key });
+  }
+
+  /** Nobody answered: record a message for them instead. */
+  async leaveMessage(peer: string) {
+    const { phase } = this.state.call;
+    if (phase !== 'idle' && phase !== 'over') return;
+    const call: CallState = { phase: 'voicemail', peer };
+    this.#setCall(call);
+    const current = () => this.state.call === call;
+    const refused = await api.mayWrite(peer).then(() => '', (err: Error) => err.message);
+    if (!current()) return;
+    if (refused) return this.#over({ phase: 'over', peer, reason: 'failed', note: refused });
+    if (await this.#capture(false, current)) void this.#speak(['record'], 'record');
+  }
+
+  async sendTape() {
+    const { call, tape } = this.state;
+    if (!tape || tape.stage === 'sending') return;
+    this.#set({ tape: { ...tape, stage: 'sending' } });
+    const signal = this.#talk.signal;
+    try {
+      this.#recorded ??= await this.#tape!.stop();
+      const { id } = await api.upload(this.#recorded.file, this.#recorded.seconds);
+      if (signal.aborted) return;
+      // The secretary goes on from here.
+      if (call.phase === 'desk') return this.#send({ t: 'recorded', callId: call.callId, file: id });
+      await api.send({ to: { domain: (call as { peer: string }).peer }, body: '', files: [id], nonce: crypto.randomUUID() });
+      if (!signal.aborted) this.#end('sent');
+    } catch (err) {
+      if (!signal.aborted) this.#set({ tape: { ...tape, stage: 'failed', problem: (err as Error).message } });
+    }
+  }
+
+  /** Throw the recording away. */
+  discardTape() {
+    const { call } = this.state;
+    if (call.phase === 'desk') {
+      this.#stopTalking();
+      this.#send({ t: 'key', callId: call.callId, key: '0' });
+    } else if (call.phase === 'voicemail') this.hangup();
+  }
+
   /** Hang up, cancel or decline, whichever applies. */
   hangup() {
     const { call } = this.state;
     if (call.phase === 'idle') return;
     if (call.phase === 'over') return this.#dismiss();
+    if (call.phase === 'voicemail') {
+      this.#release();
+      return this.#dismiss();
+    }
     if (call.phase === 'incoming' || call.phase === 'answering') this.#ringing = null;
     this.#hangupQuietly();
     this.#end('ended');
@@ -214,12 +289,13 @@ export class Phone {
         this.#onHello();
         return this.onEvent(msg);
       case 'message':
+      case 'person':
       case 'chats':
         return this.onEvent(msg);
       case 'changed':
         return this.onChanged();
       case 'incoming':
-        this.#ringing = { callId: msg.callId, peer: msg.from, video: msg.video };
+        this.#ringing = { callId: msg.callId, peer: msg.from, video: msg.video, via: msg.via };
         // If we are dialling them this very moment, the server will join the two calls.
         if (call.phase === 'idle' || call.phase === 'over') this.#showRinging();
         return;
@@ -232,10 +308,22 @@ export class Phone {
           this.#send({ t: 'hangup', callId: msg.callId });
         }
         return;
+      case 'desk': {
+        const ours = (call.phase === 'outgoing' && call.ref === msg.ref) || (call.phase === 'desk' && call.callId === msg.callId);
+        if (!ours || !this.#mic) return this.#send({ t: 'hangup', callId: msg.callId });
+        const { callId, ref, peer, step } = msg;
+        const before = call.phase === 'desk' ? call : null;
+        this.#set({ call: { phase: 'desk', callId, ref, peer, step, since: before?.since ?? Date.now() } });
+        if (before?.step.id === step.id) return;
+        this.#stopCamera();
+        void this.#keepAwake();
+        return void this.#speak(step.say, step.then, !!step.about);
+      }
       case 'accepted': {
         if (call.phase === 'live' && call.callId === msg.callId) return this.#peer?.resync();
         const ours =
           (call.phase === 'outgoing' && (call.callId === msg.callId || call.ref === msg.ref)) ||
+          (call.phase === 'desk' && (call.callId === msg.callId || call.ref === msg.ref)) ||
           (call.phase === 'answering' && call.callId === msg.callId);
         if (!ours || !this.#mic) return this.#send({ t: 'hangup', callId: msg.callId });
         this.#ringing = null;
@@ -251,7 +339,7 @@ export class Phone {
         if (msg.callId && this.#ringing?.callId === msg.callId) this.#ringing = null;
         const ours =
           (call.phase === 'outgoing' && (msg.callId ? call.callId === msg.callId : call.ref === msg.ref)) ||
-          ((call.phase === 'incoming' || call.phase === 'answering' || call.phase === 'live') && call.callId === msg.callId);
+          ((call.phase === 'incoming' || call.phase === 'answering' || call.phase === 'desk' || call.phase === 'live') && call.callId === msg.callId);
         if (ours) this.#end(msg.reason);
         return;
       }
@@ -270,7 +358,7 @@ export class Phone {
     if (call.phase === 'incoming') this.#setCall({ phase: 'idle' });
 
     const pending = this.#outbox.splice(0);
-    if (call.phase === 'live' || (call.phase === 'outgoing' && call.callId)) {
+    if (call.phase === 'live' || call.phase === 'desk' || (call.phase === 'outgoing' && call.callId)) {
       this.#socket.send({ t: 'resume', callId: call.callId! });
     } else if (call.phase === 'answering' && this.#mic) {
       this.#socket.send({ t: 'accept', callId: call.callId });
@@ -286,7 +374,50 @@ export class Phone {
 
   #send(msg: ClientMessage) {
     if (this.#socket.ready) this.#socket.send(msg);
-    else if (msg.t === 'signal' || msg.t === 'hangup') this.#outbox.push(msg);
+    else if (msg.t === 'signal' || msg.t === 'hangup' || msg.t === 'recorded') this.#outbox.push(msg);
+  }
+
+  // --- The secretary, and voice messages ---------------------------------------------
+
+  async #speak(clips: DeskStep['say'], then: DeskStep['then'], ringing = false) {
+    this.#stopTalking();
+    const { signal } = this.#talk;
+    await say(clips, signal);
+    if (signal.aborted) return;
+    if (then === 'end') return this.hangup();
+    if (then === 'hold') return play(ringing ? 'ringback' : 'hold');
+    if (then === 'record') {
+      play('tone');
+      await sleep(450, signal);
+      return signal.aborted ? undefined : this.#record();
+    }
+    // Say what the keys do a few more times, in case it was missed.
+    for (let i = 0; i < 2; i++) {
+      await sleep(8000, signal);
+      if (!signal.aborted) await say(clips.slice(-1), signal);
+    }
+  }
+
+  #record() {
+    try {
+      this.#tape = new Tape(this.#mic!);
+    } catch {
+      return this.#end('no-media');
+    }
+    this.#set({ tape: { stage: 'recording', since: this.#tape.since, problem: '' } });
+    const { signal } = this.#talk;
+    void sleep(LONGEST_MESSAGE, signal).then(() => {
+      if (!signal.aborted && this.state.tape?.stage === 'recording') void this.sendTape();
+    });
+  }
+
+  #stopTalking() {
+    this.#talk.abort();
+    this.#talk = new AbortController();
+    stopSound();
+    this.#tape?.cancel();
+    this.#tape = this.#recorded = null;
+    if (this.state.tape) this.#set({ tape: null });
   }
 
   // --- Call lifecycle ------------------------------------------------------------------
@@ -338,7 +469,7 @@ export class Phone {
   }
 
   #goLive(msg: Extract<ServerMessage, { t: 'accepted' }>) {
-    stopSound();
+    this.#stopTalking();
     const { callId } = msg;
     const live = (patch: Partial<Extract<CallState, { phase: 'live' }>>) => {
       const { call } = this.state;
@@ -373,7 +504,7 @@ export class Phone {
 
   /** Let go of all media. */
   #release() {
-    stopSound();
+    this.#stopTalking();
     this.#peer?.close();
     this.#peer = null;
     if (this.#mic) {
@@ -393,10 +524,14 @@ export class Phone {
     this.#release();
     // Nothing worth reporting: someone else's ringing just stopped.
     if (call.phase === 'incoming') return this.#dismiss();
-    this.#setCall({ phase: 'over', peer: call.peer, reason });
-    if (call.phase === 'live' || (call.phase === 'outgoing' && call.callId)) play('over');
-    const quick = reason === 'ended' || reason === 'cancelled' || reason === 'answered-elsewhere';
-    this.#overTimer = window.setTimeout(() => this.#dismiss(), quick ? 1200 : 6000);
+    this.#over({ phase: 'over', peer: call.peer, reason });
+    if (call.phase === 'live' || call.phase === 'desk' || (call.phase === 'outgoing' && call.callId)) play('over');
+  }
+
+  #over(call: Extract<CallState, { phase: 'over' }>) {
+    this.#setCall(call);
+    const quick = call.reason === 'ended' || call.reason === 'cancelled' || call.reason === 'answered-elsewhere' || call.reason === 'sent';
+    this.#overTimer = window.setTimeout(() => this.#dismiss(), quick ? 1200 : CAN_LEAVE_MESSAGE.includes(call.reason) ? 12_000 : 6000);
   }
 
   #dismiss() {
@@ -405,8 +540,8 @@ export class Phone {
   }
 
   #showRinging() {
-    const { callId, peer, video } = this.#ringing!;
-    this.#setCall({ phase: 'incoming', callId, peer, video });
+    const { callId, peer, video, via } = this.#ringing!;
+    this.#setCall({ phase: 'incoming', callId, peer, video, via });
     if (this.#answerNext === callId) {
       this.#answerNext = '';
       return void this.answer(video);
@@ -434,9 +569,9 @@ export class Phone {
 
   /** Phones cut the microphone when the screen locks. */
   async #keepAwake() {
-    if (this.state.call.phase !== 'live' || document.hidden || !('wakeLock' in navigator)) return;
+    if ((this.state.call.phase !== 'live' && this.state.call.phase !== 'desk') || document.hidden || !('wakeLock' in navigator)) return;
     const lock = await navigator.wakeLock.request('screen').catch(() => null);
-    if (this.#peer) this.#wakeLock = lock;
+    if (this.#mic) this.#wakeLock = lock;
     else void lock?.release();
   }
 

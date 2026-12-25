@@ -1,5 +1,6 @@
 // Wire format shared by the server and every client (web today, native later).
 // The web client imports these as types only.
+import type { Clip } from './clips.ts';
 
 /** Why a call stopped, from the point of view of whoever receives it. */
 export type EndReason =
@@ -25,6 +26,10 @@ export type ClientMessage =
   | { t: 'resume'; callId: string }
   /** Whether someone is looking at this device right now. */
   | { t: 'visible'; visible: boolean }
+  /** Pressed on the keypad while talking to the secretary. */
+  | { t: 'key'; callId: string; key: string }
+  /** What was recorded for the secretary is uploaded. */
+  | { t: 'recorded'; callId: string; file: string }
   | { t: 'pong' };
 
 export type IceServer = { urls: string[]; username?: string; credential?: string };
@@ -34,7 +39,10 @@ export type ServerMessage =
   | { t: 'ping' }
   /** Your call is ringing at the other end. */
   | { t: 'calling'; ref: string; callId: string }
-  | { t: 'incoming'; callId: string; from: string; video: boolean }
+  /** `via` is the support domain, when the secretary puts someone through. */
+  | { t: 'incoming'; callId: string; from: string; video: boolean; via: string | null }
+  /** The secretary answered your call, or goes on to something else. */
+  | { t: 'desk'; callId: string; ref: string; peer: string; step: DeskStep }
   /**
    * The call is connected and media can be negotiated. Sent again after a
    * `resume`, in which case an existing peer connection should be kept.
@@ -48,8 +56,30 @@ export type ServerMessage =
   | { t: 'changed' }
   /** A new message, or a changed version of one you already have. */
   | { t: 'message'; message: Message }
+  /** Someone you know changed their name or picture. */
+  | { t: 'person'; person: Person }
   /** You joined or left a chat, or its name, members, or your read position changed: refetch the list. */
   | { t: 'chats' };
+
+/**
+ * One moment in a call with the secretary. There is no media on the server: the
+ * caller's own device plays the recordings, records messages and sends the keys.
+ */
+export type DeskStep = {
+  /** The same again means that only the texts changed. */
+  id: number;
+  title: string;
+  /** The domain this is about, for staff. */
+  about: string | null;
+  note: string;
+  say: Clip[];
+  keys: { key: string; label: string }[];
+  /** After speaking: wait for a key, play music, record a message, or hang up. */
+  then: 'wait' | 'hold' | 'record' | 'end';
+};
+
+/** How people present themselves. Anyone can pick any name, so never show it without the domain. */
+export type Person = { domain: string; name: string; /** Load it from `/api/photos/…`. */ photo: string | null };
 
 export type CallPolicy = 'anyone' | 'contacts';
 
@@ -73,6 +103,10 @@ export type HistoryEntry = {
 
 export type Me = {
   domain: string;
+  name: string;
+  photo: string | null;
+  /** The domain that the secretary answers, if this server has one. */
+  support: string | null;
   /** May use the admin page. */
   admin: boolean;
   /** This device gets push notifications. */
@@ -92,7 +126,9 @@ export type Info = { inviteOnly: boolean; pushKey: string; maxFileBytes: number 
 
 export type Invite = { code: string; note: string; createdAt: number; usedBy: string | null };
 export type AdminAccount = { domain: string; createdAt: number; devices: number; lastSeen: number | null };
-export type AdminInfo = { inviteOnly: boolean; invites: Invite[]; bans: string[]; accounts: AdminAccount[] };
+/** People who answer calls to the support domain. Admins always do. */
+export type Staff = { domain: string; admin: boolean; /** Not switched off by themselves. */ on: boolean };
+export type AdminInfo = { support: { domain: string; open: boolean; staff: Staff[] } | null; inviteOnly: boolean; invites: Invite[]; bans: string[]; accounts: AdminAccount[] };
 
 /** What arrives in the service worker. */
 export type PushPayload =
@@ -111,7 +147,7 @@ export type AlertReply = { type: 'pong' } | { type: 'decline'; callId: string };
 
 // --- Messages ---------------------------------------------------------------
 
-export type FileInfo = { id: string; name: string; type: string; size: number };
+export type FileInfo = { id: string; name: string; type: string; size: number; /** Voice messages only: how long it is. */ seconds: number | null };
 
 export type ChatEvent =
   | 'created'

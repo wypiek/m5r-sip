@@ -21,6 +21,7 @@ export const OVER: Record<OverReason, string> = {
   'mic-missing': 'No microphone found. Plug one in and try again.',
   'no-media': 'Your microphone could not be started. Another app may be using it.',
   failed: 'The call could not connect',
+  sent: 'Message sent',
 };
 
 export function Media({ stream, muted, className, speaker }: { stream: MediaStream; muted?: boolean; className: string; speaker?: string }) {
