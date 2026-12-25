@@ -199,7 +199,7 @@ try {
   await bob.getByText('Incoming call').waitFor();
   photo('locked');
   await button(bob, 'Decline').click();
-  await alice.getByText('Declined').waitFor();
+  await alice.locator('.call-status', { hasText: 'Declined' }).waitFor();
   await gone('Incoming call');
 
   step('declining from the notification, without opening the app');
@@ -210,7 +210,7 @@ try {
   await noted('Incoming call');
   shade(true);
   await tap('Decline');
-  await alice.getByText('Declined').waitFor();
+  await alice.locator('.call-status', { hasText: 'Declined' }).waitFor();
 
   step('a missed call is listed');
   shade(false);

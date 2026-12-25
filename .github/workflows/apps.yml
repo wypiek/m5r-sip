@@ -98,8 +98,6 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v7
         with: { name: shots-android, path: shots }
-      - if: always() # TEMPORARY
-        run: for f in shots/*.png; do echo "@@$f"; base64 -w0 "$f"; echo; done
       - name: Build the signed app
         if: env.ANDROID_KEY != ''
         working-directory: apps/android
