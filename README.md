@@ -16,7 +16,7 @@ providers can't connect to it.
 
 You need a Linux server with Docker Engine running, Docker Compose and Caddy.
 
-1. **DNS**: point an `A` record for `m5r.twitter.democrat` at the server. If your DNS provider
+1. **DNS**: point an `A` record for `twitter.democrat` at the server. If your DNS provider
    offers proxying (Cloudflare's orange cloud), turn it off for this name. It would block the call relay.
 2. **Firewall**: open these, and forward them too if the server is behind a router.
 
