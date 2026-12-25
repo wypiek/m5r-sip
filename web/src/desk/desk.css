@@ -158,5 +158,5 @@ li + li > .listing { margin-top: 1px; }
 .desk .hero { padding-top: 14vh; }
 .signed-out .sheet { grid-column: 2 / -1; margin-right: 0.75rem; border-radius: 0.75rem; }
 
-.on-desk .toast { left: calc(50% + 11rem); top: 3.5rem; }
+.on-desk :is(.toast, .hint) { left: calc(50% + 11rem); top: 3.5rem; }
 @media (prefers-reduced-motion: reduce) { .receiver, .dial { animation: none !important; } }

@@ -185,6 +185,7 @@ try {
   await bob.close();
   const { look, until } = await untouched(fresh);
   await until("!!document.querySelector('.hint')");
+  assert.equal(await look("getComputedStyle(document.querySelector('.hint')).position + getComputedStyle(document.querySelector('.hint')).pointerEvents"), 'fixednone', 'moves nothing when it goes away');
   await alice.locator('.listing', { hasText: B }).first().dblclick();
   await until("document.body.innerText.includes('Incoming call')");
   for (let i = 0; i < 8; i++) {

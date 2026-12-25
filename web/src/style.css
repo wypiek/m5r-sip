@@ -45,7 +45,8 @@ ul { padding: 0; list-style: none; }
 
 .badge { display: inline-grid; place-items: center; min-width: 1.5rem; height: 1.5rem; padding: 0 0.4rem; border-radius: 0.75rem; background: var(--yellow); color: #14170f; font-size: 0.9375rem; font-weight: 700; font-variant-numeric: tabular-nums; }
 @keyframes appear { from { visibility: hidden; } }
-.hint { animation: appear 0s 1s backwards; flex: none; padding: 0.6rem 1.25rem; background: var(--raised); color: var(--ink); }
+/* Goes away on the first touch, so it must neither take that touch nor move what lies under the finger. */
+.hint { position: fixed; z-index: 20; left: 50%; top: calc(1rem + env(safe-area-inset-top)); translate: -50% 0; width: max-content; max-width: min(30rem, calc(100vw - 8.5rem)); padding: 0.6rem 1rem; border-radius: 0.6rem; background: var(--yellow); color: #14170f; font-weight: 500; line-height: 1.35; text-wrap: balance; pointer-events: none; animation: appear 0s 1s backwards; }
 .light { flex: none; width: 0.6rem; height: 0.6rem; border-radius: 50%; background: var(--yellow); }
 .light.on { background: var(--green); }
 
