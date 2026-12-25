@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { _android, type Page } from 'playwright';
+import { type Browser, chromium, type Page } from 'playwright';
 import { button, run, start, step } from './setup.ts';
 
 const PKG = 'uk.m5r.app';
@@ -79,8 +79,8 @@ async function flowing(page: Page, kind: 'audio' | 'video') {
 }
 
 const { person, signUp, finish, errors, url } = await start();
-const [device] = await _android.devices();
-assert.ok(device, 'no phone connected');
+assert.equal(adb('get-state').trim(), 'device', 'no phone connected');
+let inApp: Browser | undefined;
 try {
   const [A, B] = [`alice-${run}.test`, `bob-${run}.test`];
   try {
@@ -94,7 +94,20 @@ try {
   const prefs = `<?xml version="1.0" encoding="utf-8" standalone="yes" ?><map><string name="server">${url}</string><boolean name="askedForBattery" value="true" /></map>`;
   adbRaw(['shell', `run-as ${PKG} sh -c 'mkdir -p shared_prefs && cat > shared_prefs/m5r.xml'`], prefs);
   sh(`dumpsys deviceidle whitelist +${PKG}`);
-  const page = async () => (await device.webView({ pkg: PKG })).page();
+  /**
+   * The page inside the app. Not through Playwright's own Android support: that
+   * makes pages believe they are always on screen, and what M5R does while
+   * nobody is looking is most of what there is to test here.
+   */
+  const page = async () => {
+    await inApp?.close();
+    const pid = await until('app running', () => sh(`pidof ${PKG} || true`).trim());
+    const port = adb('forward', 'tcp:0', `localabstract:webview_devtools_remote_${pid}`).trim();
+    await until('page in the app', () => fetch(`http://127.0.0.1:${port}/json`).then((r) => r.json()).then((l) => l.some((t: { url: string }) => t.url.startsWith(url)), () => false));
+    const options = { noDefaults: true, isWebView: true }; // The second is missing from Playwright's types.
+    inApp = await chromium.connectOverCDP(`http://127.0.0.1:${port}`, options);
+    return until('page in the app', () => inApp!.contexts()[0]?.pages().find((p) => p.url().startsWith(url)));
+  };
   const launch = () => sh(`am start -n ${PKG}/.MainActivity`);
 
   step('sign up in the app');
@@ -213,7 +226,7 @@ try {
   console.log(sh(`logcat -d -t 3000 | grep -E 'M5R|AndroidRuntime|uk.m5r' | tail -60 || true`));
   throw err;
 } finally {
-  await device.close();
+  await inApp?.close();
   await finish();
 }
 console.log('Android app: all good.');
