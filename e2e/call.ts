@@ -30,13 +30,16 @@ async function flowing(page: Page, kind: 'audio' | 'frames') {
     await page.waitForTimeout(150);
     if ((await received(page))[kind] > from + 5) return;
   }
-  const state = await page.evaluate(async () => {
-    const pc = (window as any).pcs.at(-1) as RTCPeerConnection;
-    const media: unknown[] = [];
-    (await pc.getStats()).forEach((s) => /-rtp$/.test(s.type) && s.kind === 'video' && media.push(s));
-    return { signaling: pc.signalingState, connection: pc.connectionState, ice: pc.iceConnectionState, media };
-  });
-  assert.fail(`no ${kind} arriving: ${JSON.stringify(state)}`);
+  // What everyone in this browser sees, since the cause may be at the other end.
+  for (const p of page.context().browser()!.contexts().flatMap((c) => c.pages())) {
+    console.log(p === page ? 'waiting side:' : 'other side:', await p.evaluate(async () => {
+      const pc = (window as any).pcs.at(-1) as RTCPeerConnection;
+      const stats: string[] = [];
+      (await pc.getStats()).forEach((s) => /-rtp$|media-source|candidate-pair|^transport/.test(s.type) && stats.push(JSON.stringify(s)));
+      return [pc.signalingState, pc.connectionState, pc.iceConnectionState, ...pc.getTransceivers().map((t) => `${t.direction} ${t.currentDirection} ${t.sender.track?.readyState} muted=${t.sender.track?.muted}`), ...stats].join('\n');
+    }));
+  }
+  assert.fail(`no ${kind} arriving`);
 }
 
 const { person, signUp, finish, errors } = await start();

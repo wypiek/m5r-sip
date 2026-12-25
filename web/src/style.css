@@ -292,6 +292,7 @@ input.fit-text::placeholder { color: var(--line); opacity: 1; }
   .bar { gap: 0 0.5rem; }
   .bar nav a { padding: 0 0.7rem; }
   .controls:has(.control:nth-child(5)) { flex-wrap: wrap; gap: 1rem; max-width: 17rem; margin-inline: auto; }
+  .call-screen:has(.control:nth-child(5)) .self-view { bottom: calc(var(--gutter) + 14.5rem + env(safe-area-inset-bottom)); }
   .control { width: 4.75rem; font-size: 0.9375rem; }
   .control span { width: 3.75rem; height: 3.75rem; }
   .self { font-size: 0.9375rem; }

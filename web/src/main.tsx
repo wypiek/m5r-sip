@@ -106,10 +106,11 @@ function App() {
   const callId = 'callId' in call ? call.callId : null;
   const peer = 'peer' in call ? call.peer : '';
   const video = 'video' in call ? call.video : call.phase === 'live' && (call.remoteVideo || !!state.camera);
+  const dark = call.phase === 'live' && call.remoteVideo;
   const peerName = nameOf(peer);
   useEffect(() => {
-    tellNative({ t: 'call', phase, callId, peer, name: peerName, video });
-  }, [phase, callId, peer, peerName, video]);
+    tellNative({ t: 'call', phase, callId, peer, name: peerName, video, dark });
+  }, [phase, callId, peer, peerName, video, dark]);
   useEffect(() => {
     chats.onNews = (message) => {
       const chat = chats.find(message.chatId);

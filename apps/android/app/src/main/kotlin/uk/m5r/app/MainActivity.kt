@@ -195,7 +195,7 @@ class MainActivity : ComponentActivity() {
         when (msg.getString("t")) {
             "me" -> onSignedIn(if (msg.isNull("domain")) null else msg.getString("domain"))
             "call" -> onCall(msg.getString("phase").takeIf { it != "idle" }?.let {
-                Call(it, msg.optString("callId"), msg.getString("peer"), msg.getString("name"), msg.getBoolean("video"))
+                Call(it, msg.optString("callId"), msg.getString("peer"), msg.getString("name"), msg.getBoolean("video"), msg.optBoolean("dark"))
             })
             "read" -> M5R.notes.read(msg.getString("chatId"))
             "speaker" -> audio.use(msg.getBoolean("on"))
@@ -237,7 +237,7 @@ class MainActivity : ComponentActivity() {
         val night = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
         root.setBackgroundColor(when (phase) {
             null -> getColor(R.color.paper)
-            "live" -> LIVE
+            "live" -> if (LineService.call?.dark == true) LIVE_VIDEO else LIVE
             else -> getColor(R.color.yellow)
         })
         WindowCompat.getInsetsController(window, root).run {
@@ -440,8 +440,9 @@ class MainActivity : ComponentActivity() {
         const val ANSWER = "answer"
         const val CALL = "call"
         const val PATH = "path"
-        /** `.call-screen.live` in web/src/style.css. */
+        /** `.call-screen.live` and `.video` in web/src/style.css. */
         private const val LIVE = 0xFF0D5F3C.toInt()
+        private const val LIVE_VIDEO = 0xFF0B0D08.toInt()
         private val PERMISSIONS = mapOf(
             PermissionRequest.RESOURCE_AUDIO_CAPTURE to Manifest.permission.RECORD_AUDIO,
             PermissionRequest.RESOURCE_VIDEO_CAPTURE to Manifest.permission.CAMERA,

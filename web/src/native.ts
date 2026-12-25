@@ -12,7 +12,7 @@ declare global {
 export type ToNative =
   /** Loaded. `domain` is null while signed out. */
   | { t: 'me'; domain: string | null }
-  | { t: 'call'; phase: 'idle' | 'incoming' | 'outgoing' | 'live'; callId: string | null; peer: string; name: string; video: boolean }
+  | { t: 'call'; phase: 'idle' | 'incoming' | 'outgoing' | 'live'; callId: string | null; peer: string; name: string; video: boolean; /** The screen is black instead of green. */ dark: boolean }
   /** Someone wrote, and nobody is looking at it. Desktop only: on Android the app hears this by itself. */
   | { t: 'message'; chatId: string; title: string; body: string }
   /** Take back the notification about this chat. */

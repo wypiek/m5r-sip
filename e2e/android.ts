@@ -47,8 +47,8 @@ const notes = () => {
 const noted = (text: string) => until(`notification "${text}"`, () => notes().some((n) => n.includes(text)));
 const gone = (text: string) => until(`no notification "${text}"`, () => !notes().some((n) => n.includes(text)));
 
-/** Tap whatever on the phone's screen has this text. */
-async function tap(text: string) {
+/** Where on the phone's screen this text is. */
+async function onScreen(text: string) {
   const bounds = await until(`"${text}" on the screen`, () => {
     try {
       sh('uiautomator dump /sdcard/ui.xml');
@@ -59,10 +59,10 @@ async function tap(text: string) {
     return node ? /\[(\d+),(\d+)\]\[(\d+),(\d+)\]/.exec(node) : null;
   }, 15);
   const [x1, y1, x2, y2] = bounds.slice(1).map(Number) as [number, number, number, number];
-  sh(`input tap ${(x1 + x2) >> 1} ${(y1 + y2) >> 1}`);
+  return `${(x1 + x2) >> 1} ${(y1 + y2) >> 1}`;
 }
+const tap = async (text: string) => sh(`input tap ${await onScreen(text)}`);
 const shade = (open: boolean) => sh(`cmd statusbar ${open ? 'expand-notifications' : 'collapse'}`);
-const home = () => sh('input keyevent KEYCODE_HOME');
 const onTop = () => /ResumedActivity.*uk\.m5r\.app/.test(sh('dumpsys activity activities'));
 /** What Android lets the service use right now, as a bit mask. */
 const serviceTypes = () => parseInt(/isForeground=true.*types=(?:0x)?([0-9a-f]+)/i.exec(sh(`dumpsys activity services ${PKG}`))?.[1] ?? '0', 16);
@@ -100,6 +100,12 @@ try {
   step('sign up in the app');
   launch();
   let bob = await page();
+  /** Leave the app, and wait until the server knows that nobody is looking any more. */
+  const home = async () => {
+    sh('input keyevent KEYCODE_HOME');
+    await until('app in the background', () => bob.evaluate(() => document.hidden));
+    await wait(500);
+  };
   bob.on('pageerror', (e) => errors.push(`app: ${e.message}`));
   await signUp(bob, B);
   const alice = await person('alice');
@@ -108,13 +114,12 @@ try {
   photo('home');
 
   step('a call rings in the background, and is answered from the notification');
-  home();
+  await home();
   await alice.getByLabel('Domain to call').fill(B);
   await button(alice, 'Call').click();
   await noted('Incoming call');
-  await wait(1000);
+  await onScreen('Decline'); // Pops up by itself.
   photo('ringing');
-  shade(true);
   await tap('Answer');
   await alice.locator('.call-screen.live').waitFor();
   await flowing(alice, 'audio');
@@ -124,7 +129,7 @@ try {
   photo('call');
 
   step('the microphone keeps working with the app in the background');
-  home();
+  await home();
   await noted('In a call');
   assert.ok(serviceTypes() & 0x80, 'the service holds the microphone');
   await wait(3000);
@@ -151,7 +156,7 @@ try {
   await bob.locator('.call-screen').waitFor({ state: 'detached' });
 
   step('messages notify, and the notification opens the chat');
-  home();
+  await home();
   await alice.locator('.call-screen').waitFor({ state: 'detached' });
   await button(alice, 'Message').first().click();
   await alice.getByLabel('Message', { exact: true }).fill('Are you there?');
@@ -185,7 +190,7 @@ try {
 
   step('declining from the notification, without opening the app');
   sh('wm dismiss-keyguard');
-  home();
+  await home();
   await alice.locator('.call-screen').waitFor({ state: 'detached' });
   await button(alice, 'Call').click();
   await noted('Incoming call');
@@ -205,7 +210,7 @@ try {
 } catch (err) {
   photo('failed');
   console.log(notes());
-  console.log(sh(`logcat -d -t 300 --pid=$(pidof ${PKG}) 2>/dev/null || true`));
+  console.log(sh(`logcat -d -t 3000 | grep -E 'M5R|AndroidRuntime|uk.m5r' | tail -60 || true`));
   throw err;
 } finally {
   await device.close();
