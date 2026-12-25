@@ -11,8 +11,8 @@ import type { Store } from './store.ts';
 const PAGE = 50;
 const MAX_CHATS = 1000;
 
-type Row = { id: number; chatId: string; sender: string; event: ChatEvent | null; body: string; sentAt: number; deleted: number };
-const COLUMNS = 'm.id, m.chat_id AS chatId, m.sender, m.event, m.body, m.sent_at AS sentAt, m.deleted';
+type Row = { id: number; chatId: string; sender: string; event: ChatEvent | null; body: string; sentAt: number; deleted: number; nonce: string | null };
+const COLUMNS = 'm.id, m.chat_id AS chatId, m.sender, m.event, m.body, m.sent_at AS sentAt, m.deleted, m.nonce';
 
 export type ChatsOptions = {
   db: Database;
@@ -332,7 +332,7 @@ export class Chats {
       'INSERT INTO messages (chat_id, sender, event, body, sent_at, nonce) VALUES (?, ?, ?, ?, ?, ?) RETURNING id',
       chatId, sender, event, body, sentAt, nonce,
     )!;
-    return { id, chatId, sender, event, body, sentAt, deleted: 0 };
+    return { id, chatId, sender, event, body, sentAt, deleted: 0, nonce };
   }
 
   #withFiles(rows: Row[]): Message[] {

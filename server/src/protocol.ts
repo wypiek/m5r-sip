@@ -124,6 +124,8 @@ export type Message = {
   files: FileInfo[];
   sentAt: number;
   deleted: boolean;
+  /** As given in `SendMessage`, so the sender can match it with what they are waiting for. */
+  nonce: string | null;
 };
 
 export type Member = { domain: string; admin: boolean };

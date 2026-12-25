@@ -97,7 +97,7 @@ export async function buildApp(cfg: Config, opts: AppOptions = {}) {
   const wsOrigin = cfg.publicOrigin.replace(/^http/, 'ws');
   app.addHook('onRequest', async (req, reply) => {
     reply.headers({
-      'content-security-policy': `default-src 'self'; connect-src 'self' ${wsOrigin}; img-src 'self' data:; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`,
+      'content-security-policy': `default-src 'self'; connect-src 'self' ${wsOrigin}; img-src 'self' data: blob:; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`,
       'permissions-policy': 'camera=(self), microphone=(self), speaker-selection=(self)',
       'referrer-policy': 'no-referrer',
       'x-content-type-options': 'nosniff',

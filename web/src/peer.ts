@@ -94,6 +94,23 @@ export class Peer {
     this.#sendMedia();
   }
 
+  /**
+   * A number both people can read out to each other. It is made from the keys
+   * protecting this call, so if anyone sat in between, the server included,
+   * the two sides would see different numbers.
+   */
+  async safetyCode(): Promise<string | null> {
+    const prints = [this.#pc.localDescription, this.#pc.remoteDescription].map((d) =>
+      [...new Set(d?.sdp.match(/^a=fingerprint:.+$/gm)?.map((l) => l.trim().toLowerCase()))].sort().join());
+    if (!prints[0] || !prints[1]) return null;
+    const bytes = new TextEncoder();
+    const key = await crypto.subtle.importKey('raw', bytes.encode(prints.sort().join('|')), 'PBKDF2', false, ['deriveBits']);
+    // Slow on purpose: a match can't be searched for while the phone is ringing.
+    const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: bytes.encode('m5r safety code'), iterations: 200_000 }, key, 192);
+    const words = new DataView(bits);
+    return Array.from({ length: 6 }, (_, i) => String(words.getUint32(i * 4) % 100_000).padStart(5, '0')).join(' ');
+  }
+
   close() {
     this.#closed = true;
     clearTimeout(this.#limit);

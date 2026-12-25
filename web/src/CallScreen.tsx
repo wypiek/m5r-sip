@@ -1,9 +1,9 @@
-import { Mic, MicOff, Phone as PhoneIcon, PhoneOff, Video, VideoOff } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { Mic, MicOff, Phone as PhoneIcon, PhoneOff, SlidersHorizontal, SwitchCamera, Video, VideoOff } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { FitDomain } from './FitDomain.tsx';
 import { duration } from './Home.tsx';
-import type { OverReason, Phone, PhoneState } from './phone.ts';
-import { useDisplaySize } from './ui.tsx';
+import type { DeviceKind, OverReason, Phone, PhoneState } from './phone.ts';
+import { Panel, useDisplaySize } from './ui.tsx';
 
 const OVER: Record<OverReason, string> = {
   ended: 'Call ended',
@@ -25,12 +25,60 @@ const OVER: Record<OverReason, string> = {
   failed: 'The call could not connect',
 };
 
-function Media({ stream, muted, className }: { stream: MediaStream; muted?: boolean; className: string }) {
+function Media({ stream, muted, className, speaker }: { stream: MediaStream; muted?: boolean; className: string; speaker?: string }) {
   const ref = useRef<HTMLVideoElement>(null);
+  useEffect(() => {
+    // Not in every browser. If the speaker is gone, sound stays on the default one.
+    if (!muted) void ref.current!.setSinkId?.(speaker ?? '').catch(() => {});
+  }, [speaker, muted]);
   useEffect(() => {
     ref.current!.srcObject = stream;
   }, [stream]);
   return <video ref={ref} className={className} autoPlay playsInline muted={muted} />;
+}
+
+const KINDS: { kind: DeviceKind; input: MediaDeviceKind; label: string }[] = [
+  { kind: 'mic', input: 'audioinput', label: 'Microphone' },
+  { kind: 'speaker', input: 'audiooutput', label: 'Speaker' },
+  { kind: 'camera', input: 'videoinput', label: 'Camera' },
+];
+
+function CallOptions({ state, phone, onClose }: { state: PhoneState; phone: Phone; onClose(): void }) {
+  const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
+  const [code, setCode] = useState<string | null>(null);
+  useEffect(() => {
+    const read = () => void navigator.mediaDevices.enumerateDevices().then(setDevices, () => {});
+    read();
+    navigator.mediaDevices.addEventListener('devicechange', read);
+    void phone.safetyCode().then(setCode, () => {});
+    return () => navigator.mediaDevices.removeEventListener('devicechange', read);
+  }, [phone]);
+  const canChooseSpeaker = 'setSinkId' in HTMLMediaElement.prototype;
+
+  return (
+    <Panel title="Call options" onClose={onClose}>
+      <section>
+        {KINDS.filter((k) => k.kind !== 'speaker' || canChooseSpeaker).map(({ kind, input, label }) => {
+          // Browsers list the default device a second time under this id, and hide the rest until allowed.
+          const found = devices.filter((d) => d.kind === input && d.deviceId && d.deviceId !== 'default');
+          return found.length > 0 && (
+            <label key={kind} className="field">
+              {label}
+              <select value={state.devices[kind] ?? ''} onChange={(e) => phone.chooseDevice(kind, e.target.value)}>
+                <option value="">System default</option>
+                {found.map((d, i) => <option key={d.deviceId} value={d.deviceId}>{d.label || `${label} ${i + 1}`}</option>)}
+              </select>
+            </label>
+          );
+        })}
+      </section>
+      <section>
+        <h3>Safety code</h3>
+        <p className="code small">{code ?? 'Not ready yet'}</p>
+        <p className="note">Read this out to each other. The same numbers on both sides mean that nobody is sitting between you and listening in.</p>
+      </section>
+    </Panel>
+  );
 }
 
 function Clock({ since }: { since: number }) {
@@ -46,17 +94,19 @@ export function CallScreen({ state, phone, nameOf }: { state: PhoneState; phone:
   const { call, camera, muted } = state;
   const size = useDisplaySize();
   const [noCamera, setNoCamera] = useState(false);
+  const [options, setOptions] = useState(false);
+  const phoneLike = useMemo(() => matchMedia('(pointer: coarse)').matches, []);
   const { phase } = call;
 
   useEffect(() => {
     if (phase === 'over') return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && phase !== 'live') phone.hangup();
-      if (e.key.toLowerCase() === 'm' && phase === 'live' && !e.ctrlKey && !e.metaKey) phone.toggleMute();
+      if (e.key.toLowerCase() === 'm' && phase === 'live' && !e.ctrlKey && !e.metaKey && !options) phone.toggleMute();
     };
     addEventListener('keydown', onKey);
     return () => removeEventListener('keydown', onKey);
-  }, [phase, phone]);
+  }, [phase, phone, options]);
 
   if (call.phase === 'idle') return null;
   const showVideo = call.phase === 'live' && call.remoteVideo;
@@ -75,8 +125,8 @@ export function CallScreen({ state, phone, nameOf }: { state: PhoneState; phone:
   return (
     <div className={`call-screen ${look}`} role="dialog" aria-modal="true" aria-label={`Call with ${name || call.peer}`}>
       {/* Also plays the sound, so it stays mounted when there is no picture. */}
-      {call.phase === 'live' && <Media stream={call.remote} className="remote" />}
-      {camera && <Media stream={camera} muted className="self-view" />}
+      {call.phase === 'live' && <Media stream={call.remote} className="remote" speaker={state.devices.speaker} />}
+      {camera && <Media stream={camera} muted className={state.selfie ? 'self-view mirrored' : 'self-view'} />}
 
       <div className="call-who">
         {name && <p className="call-name">{name}</p>}
@@ -94,6 +144,8 @@ export function CallScreen({ state, phone, nameOf }: { state: PhoneState; phone:
             <button className="control" onClick={async () => setNoCamera(!(await phone.toggleCamera()))} aria-pressed={!!camera}>
               <span>{camera ? <Video /> : <VideoOff />}</span>{camera ? 'Stop camera' : 'Start camera'}
             </button>
+            {camera && phoneLike && <button className="control" onClick={() => phone.flipCamera()}><span><SwitchCamera /></span>Flip</button>}
+            <button className="control" onClick={() => setOptions(true)}><span><SlidersHorizontal /></span>Options</button>
           </>
         )}
         {call.phase === 'incoming' && (
@@ -112,6 +164,7 @@ export function CallScreen({ state, phone, nameOf }: { state: PhoneState; phone:
             </button>
           )}
       </div>
+      {options && call.phase === 'live' && <CallOptions state={state} phone={phone} onClose={() => setOptions(false)} />}
     </div>
   );
 }
