@@ -1,0 +1,8 @@
+*
+!package.json
+!package-lock.json
+!server
+!web
+**/node_modules
+**/dist
+**/test

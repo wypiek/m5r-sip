@@ -1,0 +1,7 @@
+m5r.twitter.democrat {
+	encode zstd gzip
+	reverse_proxy 127.0.0.1:29828 {
+		# Reloading Caddy would otherwise cut every open connection.
+		stream_close_delay 1h
+	}
+}
