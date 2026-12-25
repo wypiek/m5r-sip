@@ -34,8 +34,14 @@ You need a Linux server with Docker Engine running, Docker Compose and Caddy.
    ```
 
 4. **Start Caddy**: copy the block from [`Caddyfile`](Caddyfile) into your own and run
-   `caddy reload`, or if you have no other sites, run `caddy run` in this folder.
-   It fetches the HTTPS certificate by itself.
+   `caddy reload`. If you have no other sites, run this in the repo folder:
+
+   ```sh
+   sudo "$(command -v caddy)" start --config Caddyfile
+   ```
+
+   It fetches the HTTPS certificate by itself. It keeps running after you log out but not after a
+   reboot; for that, [run Caddy as a service](https://caddyserver.com/docs/running).
 
 The app listens on `127.0.0.1:29828`, reachable only through Caddy. To use another hostname,
 change `M5R_HOST` in `.env` and the name in the `Caddyfile`.
