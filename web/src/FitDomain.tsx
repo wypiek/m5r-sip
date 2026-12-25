@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, type CSSProperties } from 'react';
-import { nativeApp } from './native.ts';
+import { look } from './look.ts';
 
 const NARROW = 62;
 const WIDE = 125;
@@ -86,7 +86,7 @@ export function DomainField({ value, onChange, max, label, autoFocus, placeholde
         value={value}
         onChange={(e) => onChange(e.target.value.replace(/\s/g, ''))}
         placeholder={placeholder}
-        autoFocus={autoFocus && nativeApp !== 'android'} // The keyboard would cover half the screen.
+        autoFocus={autoFocus && look() === 'desk'} // The keyboard would cover half the screen.
         inputMode="url"
         enterKeyHint="go"
         autoCapitalize="none"

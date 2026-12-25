@@ -3,7 +3,7 @@ import { useEffect, useState, type ComponentProps, type ReactNode } from 'react'
 import { Admin } from '../Admin.tsx';
 import { api } from '../api.ts';
 import { ChatsView } from '../ChatsView.tsx';
-import { Calls, People, type Desk } from '../desk/Desk.tsx';
+import { Calls, Notices, People, type Desk } from '../desk/Desk.tsx';
 import { Telephone } from '../desk/Telephone.tsx';
 import { onNative, tellNative } from '../native.ts';
 import { go, linkTo } from '../router.ts';
@@ -11,7 +11,7 @@ import { Settings } from '../Settings.tsx';
 import { closeTopLayer, useBack } from '../ui.tsx';
 import './pocket.css';
 
-/** The Android app: the telephone and the address book from the desktop app, one at a time. */
+/** On a phone: the telephone and the address book, one at a time. */
 export function Pocket({ me, phone, chats, state, chatState, unread, path, act, nameOf, query, setQuery }: ComponentProps<typeof Desk>) {
   const [person, setPerson] = useState<string | null>(null);
   const book = { me, phone, act, chosen: '', choose: setPerson };
@@ -47,12 +47,7 @@ export function Pocket({ me, phone, chats, state, chatState, unread, path, act, 
           </div>
         )}
       />
-      {me.releaseAt && (
-        <p className="warning">
-          The DNS record for {me.domain} is gone. Put it back before {new Date(me.releaseAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })} or
-          M5R will let go of the domain. You can find the record in Settings.
-        </p>
-      )}
+      <Notices me={me} />
       {path !== '/' && (
         <div className="sheet" key={path.split('/')[1]}>
           {path.startsWith('/chats') ? <ChatsView {...{ path, me, chats, phone, nameOf, act }} state={chatState} />
@@ -110,7 +105,7 @@ function Person({ domain, me, phone, act, onClose }: { domain: string; onClose()
   );
 }
 
-/** Keeps the system's bars in the colour of whatever touches them. */
+/** Keeps the bars of the system or the browser in the colour of whatever touches them. */
 function watchBars() {
   const colorAt = (y: number) => {
     const mix = [0, 0, 0];
@@ -123,12 +118,14 @@ function watchBars() {
     }
     return `#${mix.map((n) => Math.round(n).toString(16).padStart(2, '0')).join('')}`;
   };
+  const themeColor = document.querySelector<HTMLMetaElement>('meta[name=theme-color]')!;
   let last = '';
   let timer = 0;
   const look = () => {
     const msg = { t: 'bars' as const, top: colorAt(1), bottom: colorAt(innerHeight - 2) };
     if (last === (last = JSON.stringify(msg))) return;
     tellNative(msg);
+    themeColor.content = msg.top;
   };
   const soon = () => {
     requestAnimationFrame(look);
@@ -143,6 +140,7 @@ function watchBars() {
   soon();
   return () => {
     observer.disconnect();
+    themeColor.content = '#0b0d08';
     clearTimeout(timer);
     night.removeEventListener('change', soon);
     removeEventListener('resize', soon);

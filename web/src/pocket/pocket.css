@@ -1,45 +1,56 @@
-/* The Android app. The telephone and the book themselves are in desk/desk.css. */
-html.android { --gutter: 1.25rem; -webkit-tap-highlight-color: transparent; overscroll-behavior: none; }
-.pocket { height: 100dvh; display: flex; flex-direction: column; overflow: hidden; background: var(--body); }
-.android .warning { margin: 0; border-radius: 0; font-size: 0.9375rem; }
-.android :is(a, button) { -webkit-touch-callout: none; }
-.android :is(.listing, .text-button, .icon-button, .chat-list li a):active { background: color-mix(in srgb, var(--ink) 10%, transparent); }
+/*
+ * On a phone. The telephone and the book themselves are in desk/desk.css.
+ * The Android app stays clear of the system's bars by itself; for browsers there
+ * are the safe areas.
+ */
+html.in-pocket { --gutter: 1.25rem; -webkit-tap-highlight-color: transparent; overscroll-behavior: none;
+  --above: env(safe-area-inset-top); --below: env(safe-area-inset-bottom); --beside: max(env(safe-area-inset-left), env(safe-area-inset-right)); }
+.pocket { height: 100dvh; display: flex; flex-direction: column; overflow: hidden; padding: var(--above) var(--beside) 0; background: var(--body); }
+.in-pocket .warning { margin: 0; border-radius: 0; font-size: 0.9375rem; }
+.in-pocket :is(a, button) { -webkit-touch-callout: none; }
+.in-pocket :is(.listing, .text-button, .icon-button, .chat-list li a):active { background: color-mix(in srgb, var(--ink) 10%, transparent); }
 
 @keyframes turn { from { opacity: 0; transform: translateY(0.75rem); } }
 @keyframes slide { from { opacity: 0; transform: translateX(2.5rem); } }
 @keyframes pull { from { transform: translateY(100%); } }
 
 /* --- The telephone --- */
-.android .telephone { flex: 1; min-height: 0; padding: 0.75rem 1.5rem 1rem; }
-.android .telephone:not([data-phase='idle']) { position: fixed; inset: 0; z-index: 5; padding: 1.5rem; }
-.android .handset { min-height: 0; max-height: 19rem; }
+.in-pocket .telephone { flex: 1; min-height: 0; padding: 0.75rem 1.5rem 1rem; }
+.in-pocket .telephone:not([data-phase='idle']) { position: fixed; inset: 0; z-index: 5; padding: calc(1.5rem + var(--above)) calc(1.5rem + var(--beside)) calc(1.5rem + var(--below)); }
+.in-pocket .handset { min-height: 0; max-height: 19rem; }
 .corner { position: absolute; z-index: 1; top: 0.5rem; right: 0.75rem; display: flex; color: var(--quiet); }
-.android .key { min-height: 3.5rem; font-size: 1.0625rem; border-radius: 0.75rem; }
-.android .key.full { min-height: 4rem; font-size: 1.1875rem; }
-.android .keys { display: flex; flex-wrap: wrap; gap: 0.7rem; }
-.android .key { flex: 1 1 40%; }
-.android .key.full { flex-basis: 100%; }
-.android .telephone[data-phase='idle'] .line { justify-content: center; margin-top: 1.25rem; }
-.android .telephone:not([data-phase='idle']) .line { display: none; }
+.in-pocket .key { min-height: 3.5rem; font-size: 1.0625rem; border-radius: 0.75rem; }
+.in-pocket .key.full { min-height: 4rem; font-size: 1.1875rem; }
+.in-pocket .keys { display: flex; flex-wrap: wrap; gap: 0.7rem; }
+.in-pocket .key { flex: 1 1 40%; }
+.in-pocket .key.full { flex-basis: 100%; }
+.in-pocket .telephone[data-phase='idle'] .line { justify-content: center; margin-top: 1.25rem; }
+.in-pocket .telephone:not([data-phase='idle']) .line { display: none; }
 .matches { display: flex; gap: 0.5rem; overflow-x: auto; min-height: 2.5rem; margin-bottom: 0.25rem; scrollbar-width: none; }
 .matches button { min-height: 2.5rem; padding: 0 1rem; border: 0; border-radius: 0.6rem; background: var(--key); color: var(--ink); font-weight: 600; white-space: nowrap; }
-.android .telephone .who { min-height: 2.75rem; display: flex; align-items: center; }
-.android .who .text-button { color: var(--glyph); }
+.in-pocket .telephone .who { min-height: 2.75rem; display: flex; align-items: center; }
+.in-pocket .who .text-button { color: var(--glyph); }
 /* The keyboard is open: what is being typed matters, the drawing does not. */
-@media (max-height: 27rem) { .android .handset, .android .telephone[data-phase='idle'] .line, .android .signed-out .telephone { display: none; } .android .telephone[data-phase='idle'] { justify-content: flex-end; } .pocket.on-phone .tabs, .pocket:has(.person) .tabs { display: none; } }
+@media (max-height: 27rem) {
+  .in-pocket .signed-out .telephone, .pocket:has(.person) .tabs { display: none; }
+}
+@media (max-height: 27rem) and (max-width: 30rem) {
+  .in-pocket .handset, .in-pocket .telephone[data-phase='idle'] .line, .pocket.on-phone .tabs { display: none; }
+  .in-pocket .telephone[data-phase='idle'] { justify-content: flex-end; }
+}
 
 /* A picture fills the screen, with the keys as one row of symbols. */
-.android .telephone.wide { display: flex; justify-content: space-between; align-items: stretch; }
-.android .wide .caller { order: -1; width: calc(100% - 7.5rem); min-width: 0; padding: 0.4rem 0.9rem; }
-.android .wide .caller .who { min-height: 0; }
-.android .wide .key { flex-basis: 28%; padding-inline: 0; min-height: 3.75rem; }
-.android .wide .key span { display: none; }
-.android .wide .key.full { flex-basis: 100%; }
-.android .wide .key.full span { display: inline; }
-.android .telephone.wide .self-view { top: 1.5rem; right: 1.25rem; width: 6.5rem; }
+.in-pocket .telephone.wide { display: flex; justify-content: space-between; align-items: stretch; }
+.in-pocket .wide :is(.caller, .keys) { z-index: 1; }
+.in-pocket .wide .caller { order: -1; width: calc(100% - 7.5rem); min-width: 0; padding: 0.4rem 0.9rem; }
+.in-pocket .wide .caller .who { min-height: 0; }
+.in-pocket .wide .key { flex-basis: 28%; padding-inline: 0; min-height: 3.75rem; }
+.in-pocket .wide .key:not(.full) span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.in-pocket .wide .key.full { flex-basis: 100%; }
+.in-pocket .telephone.wide .self-view { top: calc(1.5rem + var(--above)); right: 1.25rem; width: 6.5rem; }
 
 /* Tucked away: the call goes on in a strip above whatever else is open. */
-.android .telephone.tucked { position: static; flex: none; display: block; padding: 0; background: #0d5f3c; }
+.in-pocket .telephone.tucked { position: static; flex: none; display: block; padding: 0; background: #0d5f3c; }
 .tucked > :not(.strip) { position: absolute; width: 1px; height: 1px; overflow: hidden; visibility: hidden; }
 .strip { display: flex; align-items: center; gap: 0.6rem; width: 100%; min-height: 3rem; padding: 0 1.25rem; border: 0; background: none; color: #eafff1; font-weight: 500; font-variant-numeric: tabular-nums; }
 .strip b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
@@ -47,7 +58,7 @@ html.android { --gutter: 1.25rem; -webkit-tap-highlight-color: transparent; over
 
 /* --- The book, with its index tabs along the bottom, where the thumb is --- */
 .pocket .sheet { flex: 1; min-height: 0; border-radius: 0; animation: turn 0.18s ease-out; }
-.pocket .tabs { flex: none; display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.35rem; padding: 0 0.6rem 0.4rem; }
+.pocket .tabs { flex: none; display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.35rem; padding: 0 0.6rem calc(0.4rem + var(--below)); }
 .pocket .tabs a { position: relative; flex-direction: column; gap: 0.15rem; writing-mode: horizontal-tb; width: auto; min-height: 3.5rem; padding: 0.4rem 0 0.3rem; border-radius: 0 0 0.75rem 0.75rem; font-size: 0.875rem; line-height: 1.2; }
 .pocket .tabs a[aria-current] { min-height: 3.75rem; margin-bottom: -0.25rem; }
 .on-phone .tabs { padding-top: 0.4rem; }
@@ -66,14 +77,14 @@ html.android { --gutter: 1.25rem; -webkit-tap-highlight-color: transparent; over
 .pocket .date .listing { padding-left: 0; }
 
 .scrim { position: fixed; inset: 0; z-index: 4; display: flex; flex-direction: column; justify-content: flex-end; background: rgb(0 0 0 / 0.55); }
-.person { padding: 1.5rem 1.25rem 1.25rem; border-radius: 1.25rem 1.25rem 0 0; background: var(--paper); animation: pull 0.22s cubic-bezier(0.2, 0.9, 0.3, 1); max-height: 100%; overflow-y: auto; --key: color-mix(in srgb, var(--ink) 12%, var(--paper)); }
+.person { padding: 1.5rem calc(1.25rem + var(--beside)) calc(1.25rem + var(--below)); border-radius: 1.25rem 1.25rem 0 0; background: var(--paper); animation: pull 0.22s cubic-bezier(0.2, 0.9, 0.3, 1); max-height: 100%; overflow-y: auto; --key: color-mix(in srgb, var(--ink) 12%, var(--paper)); }
 @media (prefers-color-scheme: dark) { .person { --paper: #1b1f16; } }
 .person h2 { font-size: 1.75rem; font-weight: 750; font-stretch: 112%; line-height: 1.2; overflow-wrap: anywhere; }
 .person p { color: var(--quiet); font-size: 1.125rem; overflow-wrap: anywhere; }
 .person .key { box-shadow: inset 0 -3px rgb(0 0 0 / 0.15); }
 .person .inline { margin: 1.5rem 0 0.5rem; }
 .person .inline input { min-height: 3rem; background: var(--raised); }
-.android .button.small { min-height: 3rem; }
+.in-pocket .button.small { min-height: 3rem; }
 .person .text-button { min-height: 3rem; }
 
 /* --- Chats --- */
@@ -81,29 +92,51 @@ html.android { --gutter: 1.25rem; -webkit-tap-highlight-color: transparent; over
 .pocket .chat-list { padding: 1rem 0.75rem; }
 .pocket .chat-list h1 { padding: 0 0.5rem; }
 .pocket .chat-list li a { padding: 0.8rem 0.6rem; }
-.pocket .chat-list + .chat-none { display: none; }
+.pocket .chats { grid-template-columns: minmax(0, 1fr); }
+.pocket .chat-list { border: 0; }
+.pocket .back { display: grid; margin-left: -0.75rem; }
+.pocket .chat-list + .chat-none, .in-chat .chat-list { display: none; }
+.in-chat .chat-list + .chat-none { display: block; }
 .pocket .conversation { animation: slide 0.2s ease-out; }
 .pocket .conversation > header { padding: 0.25rem 0.5rem 0.25rem 1rem; }
 .pocket .scroller { padding: 0 1rem; }
-.pocket .composer { margin: 0; padding: 0.6rem 0.5rem; }
+.pocket .composer { padding: 0.6rem 0.5rem calc(0.6rem + var(--below)); }
 .pocket .composer textarea { min-height: 3rem; padding-block: 0.7rem; }
 .pocket .composer .icon-button { height: 3rem; }
 
 /* --- Settings and details take the whole screen, with a way back --- */
-.android body > .panel { z-index: 6; } /* Call options, over the call. */
-.android .panel { position: fixed; z-index: 4; animation: slide 0.2s ease-out; }
-.android .panel header { justify-content: flex-start; gap: 0.5rem; padding: 0.5rem 0.75rem; }
-.android .panel header h2 { font-size: 1.375rem; }
-.android .panel section { display: block; margin: 0 1.25rem; padding: 1.25rem 0; }
-.android .panel section > h3 { margin-bottom: 0.5rem; }
-.android .choice { min-height: 3.25rem; }
-.android .toast { top: auto; bottom: 6rem; }
+.in-pocket body > .panel { z-index: 6; } /* Call options, over the call. */
+.in-pocket .panel { position: fixed; z-index: 4; padding: 0 var(--beside) calc(1.5rem + var(--below)); animation: slide 0.2s ease-out; }
+.in-pocket .panel header { justify-content: flex-start; gap: 0.5rem; padding: calc(0.5rem + var(--above)) 0.75rem 0.5rem; }
+.in-pocket .panel header h2 { font-size: 1.375rem; }
+.in-pocket .panel section { display: block; margin: 0 1.25rem; padding: 1.25rem 0; }
+.in-pocket .panel section > h3 { margin-bottom: 0.5rem; }
+.in-pocket .choice { min-height: 3.25rem; }
+.in-pocket .toast { top: auto; bottom: calc(6rem + var(--below)); }
 
 /* --- Signing in --- */
-.android .desk { display: flex; flex-direction: column; height: 100dvh; }
-.android .signed-out .telephone { flex: none; height: 11rem; }
-.android .signed-out .sheet { flex: 1; min-height: 0; margin: 0; border-radius: 1.25rem 1.25rem 0 0; }
-.android .page { padding: 0 1.25rem 1.5rem; }
-.android .hero { padding-top: 2rem; }
-.android .actions .button { flex: 1 1 100%; min-height: 3.5rem; border-radius: 0.75rem; }
-@media (prefers-reduced-motion: reduce) { .pocket *, .android .panel { animation: none !important; } }
+.in-pocket .desk { display: flex; flex-direction: column; height: 100dvh; }
+.in-pocket .signed-out .telephone { flex: none; height: calc(11rem + var(--above)); padding: calc(0.75rem + var(--above)) 1.5rem 1rem; flex-direction: row; justify-content: center; align-items: center; gap: 1.25rem; }
+.in-pocket .signed-out .handset { flex: none; width: auto; height: 7.5rem; margin: 0; padding: 0; }
+.in-pocket .name { margin: 0; }
+.in-pocket .signed-out .sheet { flex: 1; min-height: 0; margin: 0; border-radius: 1.25rem 1.25rem 0 0; }
+.in-pocket .page { padding: 0 calc(1.25rem + var(--beside)) calc(1.5rem + var(--below)); }
+.in-pocket .hero { padding-top: 2rem; }
+.in-pocket .actions .button { flex: 1 1 100%; min-height: 3.5rem; border-radius: 0.75rem; }
+
+/* Held sideways: the drawing on the left, the keys on the right. */
+@media (max-height: 27rem) and (min-width: 30.01rem) {
+  .in-pocket .telephone:not(.wide, .tucked) { display: grid; grid-template: minmax(0, 1fr) auto auto minmax(0, 1fr) / 1fr 1fr; gap: 0 2rem; padding-block: 0.75rem; }
+  .in-pocket .telephone > .handset { grid-area: 1 / 1 / -1; height: 100%; }
+  .in-pocket .telephone > form { grid-area: 2 / 2; }
+  .in-pocket .telephone[data-phase='idle'] > .line { grid-area: 3 / 2; margin-top: 0.5rem; }
+  .in-pocket .telephone:not(.wide, .tucked) > .window { grid-area: 1 / 1 / 3; }
+  .in-pocket .telephone:not(.wide, .tucked) > .caller { grid-area: 3 / 1; }
+  .in-pocket .telephone:not(.wide, .tucked) > .keys { grid-area: 1 / 2 / -1; margin: 0; align-content: center; }
+  .in-pocket .telephone:not(.tucked) .handset { height: 100%; }
+  .in-pocket .wide .keys { flex-wrap: nowrap; margin: 0; }
+  .in-pocket .wide .key.full { flex-basis: 30%; min-height: 3.75rem; }
+  .pocket .tabs a, .pocket .tabs a[aria-current], .pocket.on-phone .tabs a[aria-current] { flex-direction: row; gap: 0.6rem; min-height: 2.75rem; }
+}
+
+@media (prefers-reduced-motion: reduce) { .pocket *, .in-pocket .panel { animation: none !important; } }

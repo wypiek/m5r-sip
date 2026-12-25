@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { type Browser, chromium, type Page } from 'playwright';
-import { button, run, start, step } from './setup.ts';
+import { CALL, button, run, start, step } from './setup.ts';
 
 const PKG = 'uk.m5r.app';
 const APK = join(import.meta.dirname, '../apps/android/app/build/outputs/apk/debug/app-debug.apk');
@@ -51,6 +51,7 @@ async function bars(top: string, bottom: string) {
     await wait(300);
   }
   photo('failed');
+  console.log(sh('dumpsys window | grep -E "mCurrentFocus|mFocusedApp" || true'));
   assert.fail(`the bars are ${seen}, not ${top} ${bottom}`);
 }
 
@@ -104,6 +105,9 @@ try {
     // It was not there.
   }
   adb('install', '-g', APK);
+  // Slow emulators complain about their own launcher, in a window that covers and dims M5R.
+  sh('settings put global hide_error_dialogs 1');
+  sh('am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS || true');
   // Through localhost, which counts as secure, so the page may use the microphone.
   adb('reverse', `tcp:${new URL(url).port}`, `tcp:${new URL(url).port}`);
   const prefs = `<?xml version="1.0" encoding="utf-8" standalone="yes" ?><map><string name="server">${url}</string><boolean name="askedForBattery" value="true" /></map>`;
@@ -176,7 +180,7 @@ try {
   photo('ringing');
   await onScreen('Decline'); // Pops up by itself.
   await tap('Answer');
-  await alice.locator('.call-screen.live').waitFor();
+  await alice.locator('.telephone.live').waitFor();
   await flowing(alice, 'audio');
   await gone('Incoming call');
   await until('app on screen', onTop);
@@ -192,13 +196,13 @@ try {
   await flowing(alice, 'audio');
   shade(true);
   await tap('Hang up');
-  await alice.locator('.call-screen.live').waitFor({ state: 'detached' });
+  await alice.locator('.telephone.live').waitFor({ state: 'detached' });
   shade(false);
   await until('microphone let go', () => !(serviceTypes() & 0x80));
 
   step('video call, with the loudspeaker on');
   launch();
-  await alice.locator('.call-screen').waitFor({ state: 'detached' });
+  await alice.locator(CALL).waitFor({ state: 'detached' });
   await button(alice, 'Video call').click();
   await button(bob, 'Answer').click();
   await flowing(alice, 'video');
@@ -209,11 +213,11 @@ try {
   await button(bob, 'Speaker').click();
   await speaker(false);
   await button(alice, 'Hang up').click();
-  await bob.locator('.call-screen').waitFor({ state: 'detached' });
+  await bob.locator(CALL).waitFor({ state: 'detached' });
 
   step('messages notify, and the notification opens the chat');
   await home();
-  await alice.locator('.call-screen').waitFor({ state: 'detached' });
+  await alice.locator(CALL).waitFor({ state: 'detached' });
   await button(alice, 'Message').first().click();
   await alice.getByLabel('Message', { exact: true }).fill('Are you there?');
   await alice.keyboard.press('Enter');
@@ -249,7 +253,7 @@ try {
   step('declining from the notification, without opening the app');
   sh('wm dismiss-keyguard');
   await home();
-  await alice.locator('.call-screen').waitFor({ state: 'detached' });
+  await alice.locator(CALL).waitFor({ state: 'detached' });
   await button(alice, 'Call').click();
   await noted('Incoming call');
   shade(true);
@@ -258,7 +262,7 @@ try {
 
   step('a missed call is listed');
   shade(false);
-  await alice.locator('.call-screen').waitFor({ state: 'detached' });
+  await alice.locator(CALL).waitFor({ state: 'detached' });
   await button(alice, 'Call').click();
   await noted('Incoming call');
   await button(alice, 'Cancel').click();
