@@ -133,6 +133,7 @@ export class Peer {
         await this.#fillSlots();
         await pc.setLocalDescription();
         this.#sendDescription();
+        if (collision) await this.#reattachVideo();
       } else if (pc.signalingState === 'have-local-offer') {
         await pc.setRemoteDescription(description);
       }
@@ -156,6 +157,18 @@ export class Peer {
       slot.direction = 'sendrecv';
       await slot.sender.replaceTrack(track);
     }
+  }
+
+  /**
+   * Giving up our own offer for theirs cuts the camera off from the call in
+   * some versions of Chromium (seen in 153): the track stays live, but no
+   * picture is sent. Taking it out and putting it back gets it going again.
+   */
+  async #reattachVideo() {
+    const sender = this.#pc.getTransceivers()[1]?.sender;
+    if (!sender?.track) return;
+    await sender.replaceTrack(null);
+    await sender.replaceTrack(this.#video);
   }
 
   #onState() {
