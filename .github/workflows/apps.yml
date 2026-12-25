@@ -1,0 +1,135 @@
+# Tests everything on every push. On main it also publishes the apps, as soon as
+# apps/desktop/package.json has a version that was not released yet.
+name: M5R
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build
+      - run: npm test
+      - run: npx playwright install --with-deps chromium
+      - run: npm run e2e
+
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            apps/desktop/package-lock.json
+      - run: npm ci
+      - run: npm ci --prefix apps/desktop
+      - run: npm run build
+      - run: npx playwright install chromium ${{ runner.os == 'Linux' && '--with-deps' || '' }}
+      - run: mkdir shots
+      - run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} npm run e2e:desktop
+        env: { SHOTS: shots }
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with: { name: 'shots-${{ matrix.os }}', path: shots }
+      - run: npm run dist
+        working-directory: apps/desktop
+        env: { CSC_IDENTITY_AUTO_DISCOVERY: false }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: app-${{ matrix.os }}
+          if-no-files-found: error
+          path: |
+            apps/desktop/dist/M5R-*
+            apps/desktop/dist/latest*.yml
+
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      ANDROID_KEY: ${{ secrets.ANDROID_KEY }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - uses: actions/setup-java@v6
+        with: { distribution: temurin, java-version: 21, cache: gradle }
+      - run: npm ci
+      - run: npm run build
+      - run: ./gradlew --console=plain lintDebug assembleDebug
+        working-directory: apps/android
+      - run: npx playwright install --with-deps chromium android
+      - name: Let the emulator use hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - run: mkdir shots
+      - uses: reactivecircus/android-emulator-runner@v2
+        env: { SHOTS: shots }
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_7
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back emulated -camera-front emulated
+          script: npm run e2e:android
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with: { name: shots-android, path: shots }
+      - name: Build the signed app
+        if: env.ANDROID_KEY != ''
+        working-directory: apps/android
+        run: |
+          base64 -d <<< "$ANDROID_KEY" > "$RUNNER_TEMP/key.p12"
+          M5R_ANDROID_KEY_FILE="$RUNNER_TEMP/key.p12" ./gradlew --console=plain assembleRelease
+          rm "$RUNNER_TEMP/key.p12"
+          cp app/build/outputs/apk/release/app-release.apk M5R-android.apk
+      - if: env.ANDROID_KEY != ''
+        uses: actions/upload-artifact@v7
+        with: { name: app-android, path: apps/android/M5R-android.apk, if-no-files-found: error }
+
+  release:
+    if: github.ref == 'refs/heads/main'
+    needs: [web, desktop, android]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { pattern: app-*, path: files, merge-multiple: true }
+      - name: Publish
+        run: |
+          tag="v$(node -p "require('./apps/desktop/package.json').version")"
+          [ -e files/M5R-android.apk ] || echo "::warning::No Android app in this release. Add the ANDROID_KEY secret, then run this workflow again."
+          if ! gh release view "$tag" > /dev/null 2>&1; then
+            gh release create "$tag" files/* --target "$GITHUB_SHA" --title "M5R ${tag#v}" --generate-notes
+          elif [ -e files/M5R-android.apk ] && ! gh release view "$tag" --json assets --jq '.assets[].name' | grep -qx M5R-android.apk; then
+            # The key was added after the release came out.
+            gh release upload "$tag" files/M5R-android.apk
+          fi

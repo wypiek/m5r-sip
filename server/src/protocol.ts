@@ -106,7 +106,7 @@ export type PushPayload =
  * itself is closed. `now` is the server's clock: the app passes the latest one
  * as `?since=` when it reconnects, to hear what it missed.
  */
-export type Alert = PushPayload | { type: 'hello'; now: number } | { type: 'ping'; now: number };
+export type Alert = (PushPayload | { type: 'hello' } | { type: 'ping' }) & { now: number };
 export type AlertReply = { type: 'pong' } | { type: 'decline'; callId: string };
 
 // --- Messages ---------------------------------------------------------------

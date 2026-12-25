@@ -1,0 +1,9 @@
+<resources>
+    <string name="unreachable">Can\'t reach %s</string>
+    <string name="unreachable_hint">M5R opens as soon as the server answers. If that takes long, check your connection or the address in the settings.</string>
+    <string name="app_settings">App settings</string>
+    <string name="server">M5R server</string>
+    <string name="battery_hint">Android may cut M5R off while the phone sleeps, so calls would not ring.</string>
+    <string name="battery">Always let M5R run</string>
+    <string name="old_webview">Please update Android System WebView in the Play Store, then open M5R again.</string>
+</resources>

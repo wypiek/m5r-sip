@@ -9,6 +9,7 @@
   "private": true,
   "type": "module",
   "main": "src/main.js",
+  "desktopName": "m5r.desktop",
   "scripts": {
     "start": "electron .",
     "dist": "electron-builder --publish never"
@@ -40,6 +41,7 @@
     },
     "linux": {
       "target": [{ "target": "AppImage", "arch": ["x64", "arm64"] }, { "target": "deb", "arch": ["x64", "arm64"] }],
+      "syncDesktopName": true,
       "category": "Network",
       "synopsis": "Calls and messages between domain names"
     }

@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { after, before, test } from 'node:test';
 import { WebSocket } from 'ws';
-import type { Alert, AlertReply } from '../src/protocol.ts';
+import type { Alert, AlertReply, PushPayload } from '../src/protocol.ts';
 import { startServer, type Device } from './helpers.ts';
 
 let s: Awaited<ReturnType<typeof startServer>>;
@@ -13,7 +13,7 @@ after(() => s.stop());
 /** The Android app's background connection. */
 class App {
   ws: WebSocket;
-  got: Alert[] = [];
+  got: PushPayload[] = [];
   pings = 0;
   now = 0;
   answersPings = true;
@@ -21,8 +21,8 @@ class App {
     this.ws = new WebSocket(`${device.base.replace('http', 'ws')}/ws/alerts?since=${since}`, { headers: { cookie: device.cookie } });
     this.ws.on('error', () => {});
     this.ws.on('message', (raw) => {
-      const alert = JSON.parse(raw.toString()) as Alert;
-      if ('now' in alert) this.now = alert.now;
+      const { now, ...alert } = JSON.parse(raw.toString()) as Alert;
+      this.now = now;
       if (alert.type === 'hello') return;
       if (alert.type !== 'ping') return void this.got.push(alert);
       this.pings++;
@@ -84,7 +84,6 @@ test('after being offline it hears what it missed, once', async () => {
   const app = await App.open(b);
   await say(a, 'b4.test', 'seen');
   await app.until(1);
-  await new Promise((r) => setTimeout(r, 200)); // for a ping with a later time
   const since = app.now;
   app.ws.terminate();
   await once(app.ws, 'close');

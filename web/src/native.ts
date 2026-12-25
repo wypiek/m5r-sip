@@ -15,6 +15,8 @@ export type ToNative =
   | { t: 'call'; phase: 'idle' | 'incoming' | 'outgoing' | 'live'; callId: string | null; peer: string; name: string; video: boolean }
   /** Someone wrote, and nobody is looking at it. Desktop only: on Android the app hears this by itself. */
   | { t: 'message'; chatId: string; title: string; body: string }
+  /** Take back the notification about this chat. */
+  | { t: 'read'; chatId: string }
   | { t: 'unread'; count: number }
   | { t: 'speaker'; on: boolean }
   | { t: 'share'; url: string }

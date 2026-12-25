@@ -1,0 +1,203 @@
+// The Android app on a phone or emulator connected through adb, with someone
+// in a browser at the other end:
+//   npm run build && (cd apps/android && ./gradlew assembleDebug) && npm run e2e:android
+// This wipes M5R from that phone first.
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { _android, type Page } from 'playwright';
+import { button, run, start, step } from './setup.ts';
+
+const PKG = 'uk.m5r.app';
+const APK = join(import.meta.dirname, '../apps/android/app/build/outputs/apk/debug/app-debug.apk');
+const { SHOTS } = process.env;
+const adb = (...args: string[]) => execFileSync('adb', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+const sh = (command: string) => adb('shell', command);
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const photo = (name: string) => {
+  if (SHOTS) writeFileSync(join(SHOTS, `android-${name}.png`), execFileSync('adb', ['exec-out', 'screencap', '-p'], { maxBuffer: 64 * 1024 * 1024 }));
+};
+async function until<T>(what: string, look: () => T | Promise<T>, tries = 40): Promise<NonNullable<T>> {
+  for (let i = 0; i < tries; i++) {
+    const found = await look();
+    if (found) return found;
+    await wait(500);
+  }
+  photo('failed');
+  return assert.fail(`never happened: ${what}`);
+}
+
+/** Titles and texts of our notifications. */
+const notes = () => {
+  const ours = sh('dumpsys notification --noredact').split('NotificationRecord(').slice(1).filter((r) => r.includes(`pkg=${PKG}`));
+  return ours.map((r) => ['title', 'text'].map((k) => new RegExp(`android\\.${k}=\\w+ \\((.*)\\)`).exec(r)?.[1] ?? '').join('|'));
+};
+const noted = (text: string) => until(`notification "${text}"`, () => notes().some((n) => n.includes(text)));
+const gone = (text: string) => until(`no notification "${text}"`, () => !notes().some((n) => n.includes(text)));
+
+/** Tap whatever on the phone's screen has this text. */
+async function tap(text: string) {
+  const bounds = await until(`"${text}" on the screen`, () => {
+    try {
+      sh('uiautomator dump /sdcard/ui.xml');
+    } catch {
+      return null; // The screen was still moving.
+    }
+    const node = sh('cat /sdcard/ui.xml').match(/<node[^>]*>/g)?.find((n) => new RegExp(`(text|content-desc)="${text}"`, 'i').test(n));
+    return node ? /\[(\d+),(\d+)\]\[(\d+),(\d+)\]/.exec(node) : null;
+  }, 15);
+  const [x1, y1, x2, y2] = bounds.slice(1).map(Number) as [number, number, number, number];
+  sh(`input tap ${(x1 + x2) >> 1} ${(y1 + y2) >> 1}`);
+}
+const shade = (open: boolean) => sh(`cmd statusbar ${open ? 'expand-notifications' : 'collapse'}`);
+const home = () => sh('input keyevent KEYCODE_HOME');
+const onTop = () => /ResumedActivity.*uk\.m5r\.app/.test(sh('dumpsys activity activities'));
+/** What Android lets the service use right now, as a bit mask. */
+const serviceTypes = () => parseInt(/isForeground=true.*types=(?:0x)?([0-9a-f]+)/i.exec(sh(`dumpsys activity services ${PKG}`))?.[1] ?? '0', 16);
+
+const received = (page: Page, kind: 'audio' | 'video') => page.evaluate(async (k) => {
+  const pc = ((window as any).pcs as RTCPeerConnection[]).at(-1)!;
+  let n = 0;
+  (await pc.getStats()).forEach((s) => { if (s.type === 'inbound-rtp' && s.kind === k) n = s.packetsReceived; });
+  return n;
+}, kind);
+async function flowing(page: Page, kind: 'audio' | 'video') {
+  const before = await received(page, kind);
+  await until(`${kind} arriving`, async () => (await received(page, kind)) > before + 20);
+}
+
+const { person, signUp, finish, errors, url } = await start();
+const [device] = await _android.devices();
+assert.ok(device, 'no phone connected');
+try {
+  const [A, B] = [`alice-${run}.test`, `bob-${run}.test`];
+  try {
+    adb('uninstall', PKG);
+  } catch {
+    // It was not there.
+  }
+  adb('install', '-g', APK);
+  // Through localhost, which counts as secure, so the page may use the microphone.
+  adb('reverse', `tcp:${new URL(url).port}`, `tcp:${new URL(url).port}`);
+  const prefs = `<?xml version="1.0" encoding="utf-8" standalone="yes" ?><map><string name="server">${url}</string><boolean name="askedForBattery" value="true" /></map>`;
+  execFileSync('adb', ['shell', `run-as ${PKG} sh -c 'mkdir -p shared_prefs && cat > shared_prefs/m5r.xml'`], { input: prefs });
+  sh(`dumpsys deviceidle whitelist +${PKG}`);
+  const page = async () => (await device.webView({ pkg: PKG })).page();
+  const launch = () => sh(`am start -n ${PKG}/.MainActivity`);
+
+  step('sign up in the app');
+  launch();
+  let bob = await page();
+  bob.on('pageerror', (e) => errors.push(`app: ${e.message}`));
+  await signUp(bob, B);
+  const alice = await person('alice');
+  await signUp(alice, A);
+  await noted('Ready for calls');
+  photo('home');
+
+  step('a call rings in the background, and is answered from the notification');
+  home();
+  await alice.getByLabel('Domain to call').fill(B);
+  await button(alice, 'Call').click();
+  await noted('Incoming call');
+  await wait(1000);
+  photo('ringing');
+  shade(true);
+  await tap('Answer');
+  await alice.locator('.call-screen.live').waitFor();
+  await flowing(alice, 'audio');
+  await gone('Incoming call');
+  await until('app on screen', onTop);
+  await wait(500);
+  photo('call');
+
+  step('the microphone keeps working with the app in the background');
+  home();
+  await noted('In a call');
+  assert.ok(serviceTypes() & 0x80, 'the service holds the microphone');
+  await wait(3000);
+  await flowing(alice, 'audio');
+  shade(true);
+  await tap('Hang up');
+  await alice.locator('.call-screen.live').waitFor({ state: 'detached' });
+  shade(false);
+  await until('microphone let go', () => !(serviceTypes() & 0x80));
+
+  step('video call, with the loudspeaker on');
+  launch();
+  await alice.locator('.call-screen').waitFor({ state: 'detached' });
+  await button(alice, 'Video call').click();
+  await button(bob, 'Answer').click();
+  await flowing(alice, 'video');
+  await button(bob, 'Speaker').waitFor();
+  assert.equal(await button(bob, 'Speaker').getAttribute('aria-pressed'), 'true');
+  await wait(1000);
+  photo('video');
+  await button(bob, 'Speaker').click();
+  assert.equal(await button(bob, 'Speaker').getAttribute('aria-pressed'), 'false');
+  await button(alice, 'Hang up').click();
+  await bob.locator('.call-screen').waitFor({ state: 'detached' });
+
+  step('messages notify, and the notification opens the chat');
+  home();
+  await alice.locator('.call-screen').waitFor({ state: 'detached' });
+  await button(alice, 'Message').first().click();
+  await alice.getByLabel('Message', { exact: true }).fill('Are you there?');
+  await alice.keyboard.press('Enter');
+  await noted('Are you there?');
+  photo('message');
+  shade(true);
+  await tap('Are you there\\?');
+  await bob.locator('.bubble', { hasText: 'Are you there?' }).waitFor();
+  await gone('Are you there?');
+
+  step('swiped away and locked: it still rings, and lights up the phone');
+  const stack = /taskId=(\d+): uk\.m5r\.app/.exec(sh('am stack list'))?.[1] ?? /Task\{\S+ #(\d+)[^}]*uk\.m5r\.app/.exec(sh('dumpsys activity activities'))![1];
+  sh(`am stack remove ${stack}`);
+  await until('app closed', () => !onTop());
+  await noted('Ready for calls');
+  sh('input keyevent KEYCODE_SLEEP');
+  await wait(1500);
+  await alice.getByRole('link', { name: 'Calls' }).click();
+  await alice.getByLabel('Domain to call').fill(B);
+  await button(alice, 'Call').click();
+  await noted('Incoming call');
+  await until('screen on', () => /mWakefulness=Awake/.test(sh('dumpsys power')));
+  await until('app on screen', onTop);
+  bob = await page();
+  await bob.getByText('Incoming call').waitFor();
+  photo('locked');
+  await button(bob, 'Decline').click();
+  await alice.getByText('Declined').waitFor();
+  await gone('Incoming call');
+
+  step('declining from the notification, without opening the app');
+  sh('wm dismiss-keyguard');
+  home();
+  await alice.locator('.call-screen').waitFor({ state: 'detached' });
+  await button(alice, 'Call').click();
+  await noted('Incoming call');
+  shade(true);
+  await tap('Decline');
+  await alice.getByText('Declined').waitFor();
+
+  step('a missed call is listed');
+  shade(false);
+  await alice.locator('.call-screen').waitFor({ state: 'detached' });
+  await button(alice, 'Call').click();
+  await noted('Incoming call');
+  await button(alice, 'Cancel').click();
+  await noted('Missed call');
+  await gone('Incoming call');
+  assert.deepEqual(errors, [], 'errors in the browser console');
+} catch (err) {
+  photo('failed');
+  console.log(notes());
+  console.log(sh(`logcat -d -t 300 --pid=$(pidof ${PKG}) 2>/dev/null || true`));
+  throw err;
+} finally {
+  await device.close();
+  await finish();
+}
+console.log('Android app: all good.');

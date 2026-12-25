@@ -71,8 +71,8 @@ export function attachWebSocket(server: Server, { origin, cookieName, store, hub
 
   /** One-way, except for declining a call. Taking part in calls needs the real thing. */
   function serveAlerts(ws: WebSocket, session: Session, since: number) {
-    const send = (alert: Alert) => {
-      if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(alert));
+    const send = (alert: PushPayload | { type: 'hello' | 'ping' }) => {
+      if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ ...alert, now: Date.now() } satisfies Alert));
     };
     const close = (code: number, reason: string) => {
       ws.close(code, reason);
@@ -87,7 +87,7 @@ export function attachWebSocket(server: Server, { origin, cookieName, store, hub
     const heartbeat = setInterval(() => {
       if (!alive) return ws.terminate();
       alive = false;
-      send({ type: 'ping', now: Date.now() });
+      send({ type: 'ping' });
     }, alertPingMs);
     ws.on('close', () => {
       clearInterval(heartbeat);
@@ -103,7 +103,7 @@ export function attachWebSocket(server: Server, { origin, cookieName, store, hub
         ws.close(1008, 'bad message');
       }
     });
-    send({ type: 'hello', now: Date.now() });
+    send({ type: 'hello' });
     for (const alert of alertsFor(session.domain, since)) send(alert);
   }
 

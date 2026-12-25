@@ -20,12 +20,13 @@ const electron = await _electron.launch({ executablePath, args });
 try {
   const [A, B] = [`alice-${run}.test`, `bob-${run}.test`];
   // Write down what the app shows and opens instead of bothering the desktop.
-  await electron.evaluate(({ Notification, shell }) => {
+  await electron.evaluate(({ Notification, shell, systemPreferences }) => {
     const g = globalThis as any;
     g.notes = [];
     g.opened = [];
     Notification.isSupported = () => true;
     Notification.prototype.show = function () { g.notes.push(this); };
+    systemPreferences.askForMediaAccess = async () => true; // macOS would ask, and nobody is there to answer.
     shell.openExternal = async (u: string) => void g.opened.push(u);
   });
   const notes = () => electron.evaluate(() => (globalThis as any).notes.map((n: any) => `${n.title}|${n.body}`) as string[]);
