@@ -12,7 +12,7 @@ declare global {
 export type ToNative =
   /** Loaded. `domain` is null while signed out. */
   | { t: 'me'; domain: string | null }
-  | { t: 'call'; phase: 'idle' | 'incoming' | 'outgoing' | 'live'; callId: string | null; peer: string; name: string; video: boolean; /** The screen is black instead of green. */ dark: boolean;
+  | { t: 'call'; phase: 'idle' | 'incoming' | 'outgoing' | 'live'; callId: string | null; peer: string; name: string; video: boolean;
       /** Only sent to the desktop app, for its floating card. */ muted?: boolean; since?: number | null }
   /** Someone wrote, and nobody is looking at it. Desktop only: on Android the app hears this by itself. */
   | { t: 'message'; chatId: string; title: string; body: string }
@@ -21,6 +21,10 @@ export type ToNative =
   | { t: 'unread'; count: number }
   | { t: 'speaker'; on: boolean }
   | { t: 'share'; url: string }
+  /** Android only: colours for the system's bars, a small vibration, and leaving the app. */
+  | { t: 'bars'; top: string; bottom: string }
+  | { t: 'tick' }
+  | { t: 'background' }
   | { t: 'app-settings' }
   /** Desktop only: show the system's own context menu. A missing label is a line between items. */
   | { t: 'menu'; items: MenuItem[] };
@@ -33,6 +37,8 @@ export type FromNative =
   | { t: 'hangup' }
   | { t: 'speaker'; on: boolean }
   | { t: 'mute' }
+  /** Android's way back. */
+  | { t: 'back' }
   /** Get ready to type a domain. */
   | { t: 'dial' }
   /** What was chosen, or '' for nothing. */
@@ -40,6 +46,9 @@ export type FromNative =
 
 const app = window.m5rNative;
 export const nativeApp = !app ? null : /M5R-Android\//.test(navigator.userAgent) ? 'android' : 'desktop';
+
+/** Both apps have their own look, set in desk/ and pocket/. */
+if (nativeApp) document.documentElement.classList.add('app', nativeApp);
 
 export const tellNative = (msg: ToNative) => app?.postMessage(JSON.stringify(msg));
 

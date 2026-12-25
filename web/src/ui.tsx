@@ -1,4 +1,4 @@
-import { Check, Copy, X } from 'lucide-react';
+import { ArrowLeft, Check, Copy, X } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { nativeApp, tellNative } from './native.ts';
 
@@ -38,17 +38,36 @@ export function CopyRow({ label, value }: { label: string; value: string }) {
 
 type PanelProps = { title: string; onClose(): void; children: ReactNode };
 
-/** A panel from the side, over the page. In the desktop app it is a page of the book instead. */
-export const Panel = nativeApp === 'desktop' ? Leaf : SidePanel;
+/** A panel from the side, over the page. In the apps it is a page of the book instead. */
+export const Panel = nativeApp ? Leaf : SidePanel;
+
+const layers: { current: () => void }[] = [];
+/** Close whatever lies on top. False if nothing does. */
+export function closeTopLayer() {
+  layers.at(-1)?.current();
+  return layers.length > 0;
+}
+/** While `on`, Android's back button does this. */
+export function useBack(close: () => void, on = true) {
+  const latest = useRef(close);
+  latest.current = close;
+  useEffect(() => {
+    if (!on) return;
+    layers.push(latest);
+    return () => void layers.splice(layers.indexOf(latest), 1);
+  }, [on]);
+}
 
 function Leaf({ title, onClose, children }: PanelProps) {
   const leaf = useRef<HTMLElement>(null);
   useEffect(() => leaf.current!.focus(), []);
+  useBack(onClose);
   return (
     <section ref={leaf} className="panel" tabIndex={-1} aria-labelledby="panel-title" onKeyDown={(e) => e.key === 'Escape' && onClose()}>
       <header>
+        {nativeApp === 'android' && <button className="icon-button" onClick={onClose} aria-label="Back"><ArrowLeft size={24} /></button>}
         <h2 id="panel-title">{title}</h2>
-        <button className="icon-button" onClick={onClose} aria-label="Close"><X size={20} /></button>
+        {nativeApp !== 'android' && <button className="icon-button" onClick={onClose} aria-label="Close"><X size={20} /></button>}
       </header>
       {children}
     </section>

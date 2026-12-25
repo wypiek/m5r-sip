@@ -77,11 +77,13 @@ export async function start() {
     url,
     dns,
     errors,
-    async person(name: string, options: BrowserContextOptions = {}, path = '/') {
+    /** `before` runs in the page ahead of its own code. */
+    async person(name: string, options: BrowserContextOptions = {}, path = '/', before?: () => void) {
       const context = await browser.newContext({
         permissions: ['camera', 'microphone', 'notifications', 'clipboard-write', 'clipboard-read'], ignoreHTTPSErrors: true, colorScheme: DARK ? 'dark' : 'light', ...options,
       });
       await context.addInitScript(listenIn, !!RELAY);
+      if (before) await context.addInitScript(before);
       const page = await context.newPage();
       page.on('pageerror', (e) => errors.push(`${name}: ${e.message}`));
       page.on('dialog', (d) => d.accept());

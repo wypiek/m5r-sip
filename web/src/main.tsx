@@ -8,6 +8,7 @@ import { Admin } from './Admin.tsx';
 import { Chats } from './chats.ts';
 import { ChatsView, summary, titleOf } from './ChatsView.tsx';
 import { Home } from './Home.tsx';
+import { Pocket } from './pocket/Pocket.tsx';
 import { nativeApp, onNative, tellNative } from './native.ts';
 import { renewPush } from './notifications.ts';
 import { Phone } from './phone.ts';
@@ -108,12 +109,11 @@ function App() {
   const callId = 'callId' in call ? call.callId : null;
   const peer = 'peer' in call ? call.peer : '';
   const video = 'video' in call ? call.video : call.phase === 'live' && (call.remoteVideo || !!state.camera);
-  const dark = call.phase === 'live' && call.remoteVideo;
   const peerName = nameOf(peer);
   const card = nativeApp === 'desktop' ? { muted: state.muted, since: call.phase === 'live' ? call.since : null } : {};
   useEffect(() => {
-    tellNative({ t: 'call', phase, callId, peer, name: peerName, video, dark, ...card });
-  }, [phase, callId, peer, peerName, video, dark, card.muted, card.since]);
+    tellNative({ t: 'call', phase, callId, peer, name: peerName, video, ...card });
+  }, [phase, callId, peer, peerName, video, card.muted, card.since]);
   useEffect(() => {
     // Open panels lie on top of everything, and nobody could answer.
     if (phase !== 'idle') document.querySelectorAll<HTMLDialogElement>('dialog[open]').forEach((d) => d.close());
@@ -137,11 +137,12 @@ function App() {
     }
   }, [refresh]);
 
-  if (nativeApp === 'desktop') {
+  if (nativeApp) {
+    const App = nativeApp === 'desktop' ? Desk : Pocket;
     return (
       <>
         {me === null && <DeskSignIn><SignIn onDone={() => void act(Promise.resolve())} calling={linked} /></DeskSignIn>}
-        {me && <Desk {...{ me, phone, chats, state, chatState, unread, path, act, nameOf, query, setQuery }} />}
+        {me && <App {...{ me, phone, chats, state, chatState, unread, path, act, nameOf, query, setQuery }} />}
         {problem && <p className="toast" role="alert">{problem}</p>}
       </>
     );

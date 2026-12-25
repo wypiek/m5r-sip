@@ -15,8 +15,6 @@ import { Handset } from './Handset.tsx';
 import { Telephone } from './Telephone.tsx';
 import './desk.css';
 
-if (nativeApp === 'desktop') document.documentElement.classList.add('desktop');
-
 /** The desktop app: a telephone, and lying next to it, the address book. */
 export function Desk({ me, phone, chats, state, chatState, unread, path, act, nameOf, query, setQuery }: {
   me: Me;
@@ -73,21 +71,22 @@ export function Desk({ me, phone, chats, state, chatState, unread, path, act, na
 export function DeskSignIn({ children }: { children: ReactNode }) {
   return (
     <div className="desk signed-out">
-      <section className="telephone" aria-hidden="true"><Handset /></section>
+      <section className="telephone" data-phase="idle" aria-hidden="true"><Handset /></section>
       <div className="sheet">{children}</div>
     </div>
   );
 }
 
-type Book = { me: Me; phone: Phone; act: Act; chosen: string; choose(domain: string): void };
+export type Book = { me: Me; phone: Phone; act: Act; chosen: string; choose(domain: string): void };
 
-/** One line of the book. Pick it with a click, call with a double click, more with the right button. */
+/** One line of the book. On a computer: pick it with a click, call with a double click, more with the right button. */
 function Listing({ domain, children, book, video = false }: { domain: string; children: ReactNode; book: Book; video?: boolean }) {
   const { me, phone, act, chosen, choose } = book;
   const saved = me.contacts.some((c) => c.domain === domain);
   const blocked = me.blocks.includes(domain);
   const more = async () => {
     choose(domain);
+    if (nativeApp === 'android') return;
     const items: MenuItem[] = [
       { id: 'call', label: 'Call' }, { id: 'video', label: 'Video call' }, { id: 'message', label: 'Message' }, { id: '' },
       { id: 'copy', label: 'Copy domain' }, { id: '' },
@@ -108,7 +107,7 @@ function Listing({ domain, children, book, video = false }: { domain: string; ch
     <li>
       <button
         className="listing" aria-pressed={chosen === domain}
-        onClick={() => choose(domain)} onDoubleClick={() => phone.dial(domain, video)}
+        onClick={() => choose(domain)} onDoubleClick={() => nativeApp === 'desktop' && phone.dial(domain, video)}
         onContextMenu={(e) => { e.preventDefault(); void more(); }}
       >
         {children}
@@ -117,7 +116,7 @@ function Listing({ domain, children, book, video = false }: { domain: string; ch
   );
 }
 
-function People({ filter, ...book }: Book & { filter: string }) {
+export function People({ filter, ...book }: Book & { filter: string }) {
   const { me } = book;
   const matches = me.contacts.filter((c) => c.domain.includes(filter) || c.name.toLowerCase().includes(filter));
   const letters = new Map<string, Me['contacts']>();
@@ -130,7 +129,7 @@ function People({ filter, ...book }: Book & { filter: string }) {
     <main className="book">
       <header><h1>People</h1><ShareButton domain={me.domain} /></header>
       <div className="pages">
-        {!sorted.length && <p className="empty">Nobody in the book yet. Type a domain on the phone, then add it below.</p>}
+        {!sorted.length && <p className="empty">Nobody in the book yet. Type a domain on the phone, then {nativeApp === 'android' ? 'choose Add to book' : 'add it below'}.</p>}
         {[...letters].map(([letter, people]) => (
           <section key={letter} className="letter">
             <h2>{letter}</h2>
@@ -149,7 +148,7 @@ function People({ filter, ...book }: Book & { filter: string }) {
   );
 }
 
-function Calls({ nameOf, ...book }: Book & { nameOf: Names }) {
+export function Calls({ nameOf, ...book }: Book & { nameOf: Names }) {
   const { me, act } = book;
   const days: HistoryEntry[][] = [];
   for (const h of me.history.slice(0, 100)) {

@@ -25,7 +25,7 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.json.JSONObject
 
-data class Call(val phase: String, val callId: String, val peer: String, val name: String, val video: Boolean, val dark: Boolean) {
+data class Call(val phase: String, val callId: String, val peer: String, val name: String, val video: Boolean) {
     val busy get() = phase == "outgoing" || phase == "live"
 }
 

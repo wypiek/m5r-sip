@@ -7,7 +7,16 @@ import android.app.DownloadManager
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.content.res.Configuration
+import android.content.res.ColorStateList
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.ColorFilter
+import android.graphics.Paint
+import android.graphics.PixelFormat
+import android.graphics.Typeface
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -18,6 +27,7 @@ import android.os.PowerManager
 import android.provider.Settings
 import android.text.InputType
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.WindowManager
 import android.webkit.CookieManager
@@ -35,6 +45,7 @@ import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -46,7 +57,9 @@ import androidx.activity.result.contract.ActivityResultContracts.RequestMultiple
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.ColorUtils
 import androidx.core.graphics.Insets
+import androidx.core.graphics.toColorInt
 import androidx.core.net.toUri
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -91,11 +104,11 @@ class MainActivity : ComponentActivity() {
             WindowInsetsCompat.Builder(insets).setInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime(), Insets.NONE).build()
         }
         onBackPressedDispatcher.addCallback(this) {
-            // Going back must not end a call or stop M5R.
-            if (LineService.call == null && web.canGoBack()) web.goBack() else moveTaskToBack(true)
+            // The page knows what is open. Once nothing is, it sends "background", which must not end a call or stop M5R.
+            if (ready && !failed) tell(JSONObject().put("t", "back")) else moveTaskToBack(true)
         }
         createWeb()
-        paint()
+        paint(BLACK, BLACK)
         // After being recreated, the old intent was already dealt with.
         if (savedInstanceState == null) handle(intent)
     }
@@ -109,11 +122,6 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         if (failed) load()
         LineService.start(this)
-    }
-
-    override fun onConfigurationChanged(newConfig: Configuration) {
-        super.onConfigurationChanged(newConfig)
-        paint()
     }
 
     override fun onDestroy() {
@@ -150,7 +158,9 @@ class MainActivity : ComponentActivity() {
     private fun createWeb() {
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
         web = WebView(this).apply {
-            setBackgroundColor(getColor(R.color.paper))
+            setBackgroundColor(BLACK)
+            settings.setSupportZoom(false)
+            overScrollMode = View.OVER_SCROLL_NEVER
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.mediaPlaybackRequiresUserGesture = false
@@ -195,12 +205,15 @@ class MainActivity : ComponentActivity() {
         when (msg.getString("t")) {
             "me" -> onSignedIn(if (msg.isNull("domain")) null else msg.getString("domain"))
             "call" -> onCall(msg.getString("phase").takeIf { it != "idle" }?.let {
-                Call(it, msg.optString("callId"), msg.getString("peer"), msg.getString("name"), msg.getBoolean("video"), msg.optBoolean("dark"))
+                Call(it, msg.optString("callId"), msg.getString("peer"), msg.getString("name"), msg.getBoolean("video"))
             })
             "read" -> M5R.notes.read(msg.getString("chatId"))
             "speaker" -> audio.use(msg.getBoolean("on"))
             "share" -> startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, msg.getString("url")), null))
             "app-settings" -> settings()
+            "bars" -> paint(msg.getString("top").toColorInt(), msg.getString("bottom").toColorInt())
+            "tick" -> web.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+            "background" -> moveTaskToBack(true)
         }
     }
 
@@ -228,22 +241,14 @@ class MainActivity : ComponentActivity() {
         if (call == null && before != null) overLockScreen(false)
         val screenOn = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
         if (call?.busy == true) window.addFlags(screenOn) else window.clearFlags(screenOn)
-        paint()
     }
 
-    /** The bars at the top and bottom match the page. */
-    private fun paint() {
-        val phase = LineService.call?.phase
-        val night = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
-        root.setBackgroundColor(when (phase) {
-            null -> getColor(R.color.paper)
-            "live" -> if (LineService.call?.dark == true) LIVE_VIDEO else LIVE
-            else -> getColor(R.color.yellow)
-        })
+    /** The page doesn't reach under the system's bars, so they take the colours it has next to them. */
+    private fun paint(top: Int, bottom: Int) {
+        root.background = Halves(top, bottom)
         WindowCompat.getInsetsController(window, root).run {
-            val dark = phase == "live" || (phase == null && night)
-            isAppearanceLightStatusBars = !dark
-            isAppearanceLightNavigationBars = !dark
+            isAppearanceLightStatusBars = ColorUtils.calculateLuminance(top) > 0.4
+            isAppearanceLightNavigationBars = ColorUtils.calculateLuminance(bottom) > 0.4
         }
     }
 
@@ -377,19 +382,30 @@ class MainActivity : ComponentActivity() {
     private fun showWeb(on: Boolean) {
         web.isVisible = on
         offline.isVisible = !on
+        if (!on) paint(BLACK, BLACK)
         offlineTitle.text = getString(R.string.unreachable, server.toUri().authority)
     }
 
     private fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
 
+    /** The telephone, without a line. */
     private fun offlineView() = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         setPadding(dp(24), dp(24), dp(24), dp(24))
         visibility = View.GONE
-        offlineTitle = TextView(context).apply { textSize = 22f }
+        val picture = ImageView(context).apply { setImageResource(R.drawable.notification); setColorFilter(getColor(R.color.yellow)) }
+        addView(picture, LinearLayout.LayoutParams(dp(200), dp(200)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(24) })
+        offlineTitle = TextView(context).apply { textSize = 26f; setTextColor(Color.WHITE); typeface = Typeface.DEFAULT_BOLD }
         addView(offlineTitle)
-        addView(TextView(context).apply { setText(R.string.unreachable_hint); textSize = 16f; setPadding(0, dp(8), 0, dp(16)) })
-        addView(Button(context).apply { setText(R.string.app_settings); setOnClickListener { settings() } })
+        addView(TextView(context).apply { setText(R.string.unreachable_hint); textSize = 17f; setTextColor(0xFFA3AB9B.toInt()); setPadding(0, dp(8), 0, dp(24)) })
+        addView(Button(context).apply {
+            setText(R.string.app_settings)
+            isAllCaps = false
+            textSize = 17f
+            setTextColor(Color.WHITE)
+            background = RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), GradientDrawable().apply { setColor(0xFF282D22.toInt()); cornerRadius = dp(12).toFloat() }, null)
+            setOnClickListener { settings() }
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(56)))
     }
 
     private fun settings() {
@@ -440,9 +456,8 @@ class MainActivity : ComponentActivity() {
         const val ANSWER = "answer"
         const val CALL = "call"
         const val PATH = "path"
-        /** `.call-screen.live` and `.video` in web/src/style.css. */
-        private const val LIVE = 0xFF0D5F3C.toInt()
-        private const val LIVE_VIDEO = 0xFF0B0D08.toInt()
+        /** The telephone's body. `--body` in web/src/desk/desk.css. */
+        private const val BLACK = 0xFF0B0D08.toInt()
         private val PERMISSIONS = mapOf(
             PermissionRequest.RESOURCE_AUDIO_CAPTURE to Manifest.permission.RECORD_AUDIO,
             PermissionRequest.RESOURCE_VIDEO_CAPTURE to Manifest.permission.CAMERA,
@@ -451,4 +466,17 @@ class MainActivity : ComponentActivity() {
         var current: MainActivity? = null
             private set
     }
+}
+
+private class Halves(private val top: Int, private val bottom: Int) : Drawable() {
+    private val paint = Paint()
+    override fun draw(canvas: Canvas) {
+        val (width, height) = bounds.width().toFloat() to bounds.height().toFloat()
+        canvas.drawRect(0f, 0f, width, height / 2, paint.apply { color = top })
+        canvas.drawRect(0f, height / 2, width, height, paint.apply { color = bottom })
+    }
+    override fun setAlpha(alpha: Int) = Unit
+    override fun setColorFilter(filter: ColorFilter?) = Unit
+    @Deprecated("Deprecated in Java")
+    override fun getOpacity() = PixelFormat.OPAQUE
 }

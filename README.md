@@ -152,7 +152,7 @@ npm run dev:web      # http://localhost:5173
 
 npm run typecheck
 npm test             # server, against a fake DNS server
-npm run build && npm run e2e   # real browsers calling and writing to each other (npx playwright install chromium)
+npm run build && npm run e2e   # real browsers calling and writing to each other, one as the Android app (npx playwright install chromium)
 
 npm ci --prefix apps/desktop
 npm start --prefix apps/desktop           # the desktop app

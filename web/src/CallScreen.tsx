@@ -1,8 +1,8 @@
-import { Mic, MicOff, Phone as PhoneIcon, PhoneOff, SlidersHorizontal, SwitchCamera, Video, VideoOff, Volume2 } from 'lucide-react';
+import { Mic, MicOff, Phone as PhoneIcon, PhoneOff, SlidersHorizontal, SwitchCamera, Video, VideoOff } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { FitDomain } from './FitDomain.tsx';
 import { duration } from './Home.tsx';
-import { nativeApp, onNative, tellNative } from './native.ts';
+import { nativeApp } from './native.ts';
 import type { DeviceKind, OverReason, Phone, PhoneState } from './phone.ts';
 import { Panel, useDisplaySize } from './ui.tsx';
 
@@ -20,7 +20,7 @@ export const OVER: Record<OverReason, string> = {
   invalid: "That can't be called. Enter someone else's domain, like alice.com.",
   lost: 'Connection lost',
   offline: "You're offline. M5R will reconnect by itself.",
-  'mic-blocked': 'M5R needs your microphone. Allow it in your browser’s settings for this site.',
+  'mic-blocked': `M5R needs your microphone. Allow it in ${nativeApp ? 'the system settings' : 'your browser’s settings for this site'}.`,
   'mic-missing': 'No microphone found. Plug one in and try again.',
   'no-media': 'Your microphone could not be started. Another app may be using it.',
   failed: 'The call could not connect',
@@ -98,9 +98,6 @@ export function CallScreen({ state, phone, nameOf }: { state: PhoneState; phone:
   const [options, setOptions] = useState(false);
   const phoneLike = useMemo(() => matchMedia('(pointer: coarse)').matches, []);
   const { phase } = call;
-  /** On Android the app decides between earpiece, headset and loudspeaker, and says which it picked. */
-  const [loud, setLoud] = useState(false);
-  useEffect(() => onNative((msg) => msg.t === 'speaker' && setLoud(msg.on)), []);
 
   useEffect(() => {
     if (phase === 'over') return;
@@ -149,7 +146,6 @@ export function CallScreen({ state, phone, nameOf }: { state: PhoneState; phone:
               <span>{camera ? <Video /> : <VideoOff />}</span>{camera ? 'Stop camera' : 'Start camera'}
             </button>
             {camera && phoneLike && <button className="control" onClick={() => phone.flipCamera()}><span><SwitchCamera /></span>Flip</button>}
-            {nativeApp === 'android' && <button className="control" onClick={() => tellNative({ t: 'speaker', on: !loud })} aria-pressed={loud}><span><Volume2 /></span>Speaker</button>}
             <button className="control" onClick={() => setOptions(true)}><span><SlidersHorizontal /></span>Options</button>
           </>
         )}

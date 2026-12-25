@@ -126,6 +126,31 @@ try {
   await noted('Ready for calls');
   photo('home');
 
+  step('add someone to the book, and find the way back');
+  await bob.getByLabel('Domain to call').fill(A);
+  await button(bob, 'Add to book').click();
+  await bob.getByLabel(`Name for ${A}`).fill('Alice');
+  await bob.locator('.person').getByRole('button', { name: 'Add to book' }).click();
+  await bob.locator('.person').waitFor({ state: 'detached' });
+  const goBack = () => sh('input keyevent KEYCODE_BACK');
+  const at = (path: string) => until(`page ${path}`, () => new URL(bob.url()).pathname === path);
+  await bob.locator('.tabs').getByRole('link', { name: 'People' }).click();
+  await bob.locator('.listing', { hasText: 'Alice' }).waitFor();
+  await wait(1000);
+  photo('people');
+  await bob.locator('.listing', { hasText: 'Alice' }).click();
+  await bob.locator('.person').waitFor();
+  await wait(1000);
+  photo('person');
+  goBack();
+  await bob.locator('.person').waitFor({ state: 'detached' });
+  await at('/people');
+  goBack();
+  await at('/');
+  assert.ok(onTop());
+  goBack();
+  await until('app in the background', () => bob.evaluate(() => document.hidden));
+
   step('a call rings in the background, and is answered from the notification');
   await home();
   await alice.getByLabel('Domain to call').fill(B);
@@ -160,12 +185,12 @@ try {
   await button(alice, 'Video call').click();
   await button(bob, 'Answer').click();
   await flowing(alice, 'video');
-  await button(bob, 'Speaker').waitFor();
-  assert.equal(await button(bob, 'Speaker').getAttribute('aria-pressed'), 'true');
+  const speaker = (on: boolean) => bob.locator(`[aria-pressed=${on}]`, { hasText: 'Speaker' }).waitFor();
+  await speaker(true);
   await wait(1000);
   photo('video');
   await button(bob, 'Speaker').click();
-  assert.equal(await button(bob, 'Speaker').getAttribute('aria-pressed'), 'false');
+  await speaker(false);
   await button(alice, 'Hang up').click();
   await bob.locator('.call-screen').waitFor({ state: 'detached' });
 
@@ -181,6 +206,7 @@ try {
   await tap('Are you there\\?');
   await bob.locator('.bubble', { hasText: 'Are you there?' }).waitFor();
   await gone('Are you there?');
+  photo('chat');
 
   step('swiped away and locked: it still rings, and lights up the phone');
   const stack = /taskId=(\d+): uk\.m5r\.app/.exec(sh('am stack list'))?.[1] ?? /Task\{\S+ #(\d+)[^}]*uk\.m5r\.app/.exec(sh('dumpsys activity activities'))![1];

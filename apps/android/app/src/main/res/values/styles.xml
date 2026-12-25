@@ -2,7 +2,9 @@
     <style name="App" parent="android:Theme.DeviceDefault.DayNight">
         <item name="android:windowActionBar">false</item>
         <item name="android:windowNoTitle">true</item>
-        <item name="android:windowBackground">@color/paper</item>
+        <item name="android:windowBackground">@color/body</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
         <item name="android:colorAccent">@color/green</item>
     </style>
 </resources>

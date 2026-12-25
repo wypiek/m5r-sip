@@ -1,29 +1,40 @@
-import { Maximize2, MessageSquare, Mic, MicOff, Minimize2, Phone as PhoneIcon, PhoneOff, SlidersHorizontal, Video, VideoOff } from 'lucide-react';
+import { Maximize2, MessageSquare, Mic, MicOff, Minimize2, Phone as PhoneIcon, PhoneOff, SlidersHorizontal, SwitchCamera, Video, VideoOff, Volume2 } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { Me } from '../../../server/src/protocol.ts';
 import { CallOptions, Clock, Media, OVER } from '../CallScreen.tsx';
 import type { Names } from '../ChatsView.tsx';
 import { DomainField, FitDomain } from '../FitDomain.tsx';
-import { onNative } from '../native.ts';
+import { nativeApp, onNative, tellNative } from '../native.ts';
 import type { Phone, PhoneState } from '../phone.ts';
 import { go } from '../router.ts';
+import { useBack } from '../ui.tsx';
 import { Handset } from './Handset.tsx';
 
 const typing = (el: EventTarget | null) => el instanceof HTMLElement && el.matches('input, textarea, select');
 
 function Key({ icon, children, look = '', ...rest }: { icon: ReactNode; children: ReactNode; look?: string } & React.ComponentProps<'button'>) {
-  return <button type="button" {...rest} className={`key ${look}`}>{icon}<span>{children}</span></button>;
+  return <button type="button" {...rest} className={`key ${look}`} aria-label={typeof children === 'string' ? children : undefined}>{icon}<span>{children}</span></button>;
 }
 
-/** The left half of the window. Calls happen in here, so the book beside it stays usable. */
-export function Telephone({ me, state, phone, nameOf, query, onType }: {
+const android = nativeApp === 'android';
+
+/**
+ * On a computer, the left half of the window. Calls happen in here, so the book
+ * beside it stays usable. On Android it is the first page, and calls fill the
+ * screen until they are tucked away into a strip at the top.
+ */
+export function Telephone({ me, state, phone, nameOf, query, onType, away = false, onAdd, corner }: {
   me: Me;
   state: PhoneState;
   phone: Phone;
   nameOf: Names;
   query: string;
   onType(domain: string): void;
+  /** Another page is open. A call shows up all the same. */
+  away?: boolean;
+  onAdd?(domain: string): void;
+  corner?: ReactNode;
 }) {
   const { call, camera, muted, online } = state;
   const { phase } = call;
@@ -35,10 +46,16 @@ export function Telephone({ me, state, phone, nameOf, query, onType }: {
   const [small, setSmall] = useState(false);
   const showVideo = call.phase === 'live' && call.remoteVideo;
   const wide = showVideo && !small && !options;
+  const [tucked, setTucked] = useState(false);
+  useBack(() => setTucked(true), android && phase === 'live' && !tucked && !options);
+  /** Android decides between earpiece, headset and loudspeaker, and says which it picked. */
+  const [loud, setLoud] = useState(false);
+  useEffect(() => onNative((msg) => msg.t === 'speaker' && setLoud(msg.on)), []);
 
   useEffect(() => {
     if (phase === 'live') return;
     setOptions(false);
+    setTucked(false);
     setSmall(false);
     setNoCamera(false);
   }, [phase]);
@@ -76,12 +93,19 @@ export function Telephone({ me, state, phone, nameOf, query, onType }: {
   );
 
   if (call.phase === 'idle') {
+    if (away) return null;
     const name = nameOf(query);
+    const q = query.toLowerCase();
+    const known = me.contacts.some((c) => c.domain === q);
+    const matches = android && q && !known ? me.contacts.filter((c) => c.domain.includes(q) || c.name.toLowerCase().includes(q)).slice(0, 3) : [];
     return (
       <section ref={body} className="telephone" data-phase="idle" aria-label="Telephone">
+        {corner}
         <Handset turn={turn} />
         <form onSubmit={(e) => { e.preventDefault(); if (query) void phone.dial(query, false); }}>
-          <p className="who">{name || ' '}</p>
+          {matches.length > 0
+            ? <ul className="matches">{matches.map((c) => <li key={c.domain}><button type="button" onClick={() => onType(c.domain)}>{c.name || c.domain}</button></li>)}</ul>
+            : <p className="who">{onAdd && !known && /\.[^.]+$/.test(q) ? <button type="button" className="text-button" onClick={() => onAdd(q)}>Add to book</button> : name || ' '}</p>}
           <DomainField label="Domain to call" value={query} max={44} autoFocus onChange={(v) => { setTurn(turn + v.length - query.length); onType(v); }} />
           <div className="keys">
             <Key type="submit" look="green full" icon={<PhoneIcon />} disabled={!query}>Call</Key>
@@ -104,14 +128,19 @@ export function Telephone({ me, state, phone, nameOf, query, onType }: {
   else status = <Clock since={call.since} />;
   const name = nameOf(call.peer);
   const look = call.phase === 'live' ? `live${showVideo ? ' video' : ''}${wide ? ' wide' : ''}` : call.phase === 'over' ? 'over' : 'ringing';
+  const write = () => {
+    setTucked(true);
+    go(`/chats/@${call.peer}`);
+  };
 
   return (
-    <section ref={body} className={`telephone ${look}`} data-phase={phase} aria-label={`Call with ${name || call.peer}`}>
+    <section ref={body} className={`telephone ${look}${tucked ? ' tucked' : ''}`} data-phase={phase} aria-label={`Call with ${name || call.peer}`}>
+      {tucked && <button className="strip" onClick={() => setTucked(false)}><PhoneIcon size={18} /><b>{name || call.peer}</b>{status}</button>}
       <div className="window">
         {!showVideo && <Handset />}
         {/* Also plays the sound, so it stays mounted when there is no picture. */}
         {call.phase === 'live' && <Media stream={call.remote} className="remote" speaker={state.devices.speaker} />}
-        {camera && <Media stream={camera} muted className="self-view mirrored" />}
+        {camera && <Media stream={camera} muted className={state.selfie ? 'self-view mirrored' : 'self-view'} />}
       </div>
       <div className="caller">
         <p className="who">{name || ' '}</p>
@@ -130,10 +159,12 @@ export function Telephone({ me, state, phone, nameOf, query, onType }: {
           <>
             <Key icon={muted ? <MicOff /> : <Mic />} aria-pressed={muted} onClick={() => phone.toggleMute()}>{muted ? 'Unmute' : 'Mute'}</Key>
             <Key icon={camera ? <Video /> : <VideoOff />} aria-pressed={!!camera} onClick={async () => setNoCamera(!(await phone.toggleCamera()))}>{camera ? 'Stop camera' : 'Start camera'}</Key>
+            {android && camera && <Key icon={<SwitchCamera />} onClick={() => phone.flipCamera()}>Flip</Key>}
+            {android && <Key icon={<Volume2 />} aria-pressed={loud} onClick={() => tellNative({ t: 'speaker', on: !loud })}>Speaker</Key>}
             <Key icon={<SlidersHorizontal />} onClick={() => setOptions(!options)} aria-expanded={options}>Options</Key>
-            {showVideo
+            {showVideo && !android
               ? <Key icon={wide ? <Minimize2 /> : <Maximize2 />} onClick={() => { setOptions(false); setSmall(wide); }}>{wide ? 'Make smaller' : 'Fill window'}</Key>
-              : <Key icon={<MessageSquare />} onClick={() => go(`/chats/@${call.peer}`)}>Message</Key>}
+              : <Key icon={<MessageSquare />} onClick={write}>Message</Key>}
           </>
         )}
         {call.phase === 'over'
@@ -141,7 +172,7 @@ export function Telephone({ me, state, phone, nameOf, query, onType }: {
           : <Key look={call.phase === 'incoming' && call.video ? 'red' : 'red full'} icon={<PhoneOff />} onClick={() => phone.hangup()}>{call.phase === 'incoming' ? 'Decline' : call.phase === 'live' ? 'Hang up' : 'Cancel'}</Key>}
       </div>
       {line}
-      {options && createPortal(<CallOptions state={state} phone={phone} onClose={() => setOptions(false)} />, document.getElementById('sheet')!)}
+      {options && createPortal(<CallOptions state={state} phone={phone} onClose={() => setOptions(false)} />, android ? document.body : document.getElementById('sheet')!)}
     </section>
   );
 }

@@ -95,6 +95,8 @@ jobs:
           profile: pixel_7
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back emulated -camera-front emulated
           script: npm run e2e:android
+      - if: always() # TEMPORARY
+        run: for f in shots/*.png; do echo "@@$f"; base64 -w0 "$f"; echo; done
       - if: always()
         uses: actions/upload-artifact@v7
         with: { name: shots-android, path: shots }
