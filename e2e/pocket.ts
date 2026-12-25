@@ -55,6 +55,7 @@ try {
   await shot(bob, 'pocket-people');
   await bob.locator('.listing', { hasText: 'Alice' }).tap();
   await bob.getByRole('dialog', { name: 'Alice' }).waitFor();
+  await bars(bob, process.env.DARK ? '#0c0e0a' : '#6b6c6a', PAPER); // Dimmed, like the page behind the card.
   await shot(bob, 'pocket-person');
   assert.ok(await last(bob, 'tick'));
 

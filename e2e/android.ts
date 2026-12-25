@@ -39,6 +39,21 @@ async function until<T>(what: string, look: () => T | Promise<T>, tries = 40): P
   return assert.fail(`never happened: ${what}`);
 }
 
+/** The colours of the very top and bottom of the phone's screen, which the app paints itself. */
+async function bars(top: string, bottom: string) {
+  let seen = '';
+  for (let i = 0; i < 8; i++) {
+    const raw = adbRaw(['exec-out', 'screencap']); // Width, height, format and colour space, then the pixels.
+    const [w, h] = [raw.readUInt32LE(0), raw.readUInt32LE(4)];
+    const at = (y: number) => `#${raw.subarray(16 + (y * w + 8) * 4).subarray(0, 3).toString('hex')}`;
+    seen = `${at(Math.round(h / 100))} ${at(h - Math.round(h / 100))}`;
+    if (seen === `${top} ${bottom}`) return;
+    await wait(300);
+  }
+  photo('failed');
+  assert.fail(`the bars are ${seen}, not ${top} ${bottom}`);
+}
+
 /** Titles and texts of our notifications. */
 const notes = () => {
   const ours = sh('dumpsys notification --noredact').split('NotificationRecord(').slice(1).filter((r) => r.includes(`pkg=${PKG}`));
@@ -124,6 +139,7 @@ try {
   const alice = await person('alice');
   await signUp(alice, A);
   await noted('Ready for calls');
+  await bars('#0b0d08', '#0b0d08');
   photo('home');
 
   step('add someone to the book, and find the way back');
@@ -165,6 +181,7 @@ try {
   await gone('Incoming call');
   await until('app on screen', onTop);
   await wait(500);
+  await bars('#0d5f3c', '#0d5f3c');
   photo('call');
 
   step('the microphone keeps working with the app in the background');
@@ -223,6 +240,7 @@ try {
   await until('app on screen', onTop);
   bob = await page();
   await bob.getByText('Incoming call').waitFor();
+  await bars('#ffc31f', '#ffc31f');
   photo('locked');
   await button(bob, 'Decline').click();
   await alice.locator('.call-status', { hasText: 'Declined' }).waitFor();

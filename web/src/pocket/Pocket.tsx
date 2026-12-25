@@ -113,11 +113,15 @@ function Person({ domain, me, phone, act, onClose }: { domain: string; onClose()
 /** Keeps the system's bars in the colour of whatever touches them. */
 function watchBars() {
   const colorAt = (y: number) => {
+    const mix = [0, 0, 0];
+    let left = 1; // How much of what lies further down still shines through.
     for (const el of document.elementsFromPoint(innerWidth / 2, y)) {
       const [r, g, b, a = 1] = getComputedStyle(el).backgroundColor.match(/[\d.]+/g)!.map(Number) as [number, number, number, number?];
-      if (a === 1) return `#${[r, g, b].map((n) => Math.round(n).toString(16).padStart(2, '0')).join('')}`;
+      [r, g, b].forEach((n, i) => { mix[i]! += n * a * left; });
+      left *= 1 - a;
+      if (left === 0) break;
     }
-    return '#0b0d08';
+    return `#${mix.map((n) => Math.round(n).toString(16).padStart(2, '0')).join('')}`;
   };
   let last = '';
   let timer = 0;
