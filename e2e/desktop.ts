@@ -66,7 +66,9 @@ try {
   await alice.getByLabel('Domain to call').fill(B);
   await button(alice, 'Video call').click();
   await until('card shown', cardVisible);
-  const card = electron.windows().find((w: any) => w.url().endsWith('card.html'))!;
+  const findCard = () => electron.windows().find((w: any) => w.url().endsWith('card.html'));
+  await until('card loaded', async () => !!findCard()); // Playwright hears of new windows a little later.
+  const card = findCard()!;
   await card.getByText('Incoming video call').waitFor();
   assert.equal(await card.locator('h1').textContent(), A);
   await hears(bob);
