@@ -34,7 +34,7 @@ test('ring, answer, exchange signals, hang up', async () => {
   a.dial(B.toUpperCase(), 'ref1', true);
   const calling = await a.next('calling');
   assert.equal(calling.ref, 'ref1');
-  assert.deepEqual(await b.next('incoming'), { t: 'incoming', callId: calling.callId, from: A, video: true });
+  assert.deepEqual(await b.next('incoming'), { t: 'incoming', callId: calling.callId, from: A, video: true, via: null });
   const { callId } = calling;
 
   // Nothing may leak to the other side before it answers.

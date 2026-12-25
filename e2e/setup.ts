@@ -17,6 +17,7 @@ import { fakeDns } from '../server/test/helpers.ts';
 const { M5R_URL, DNS_PORT, RELAY, SHOTS, DARK } = process.env;
 
 export const ADMIN = 'admin.m5r.test';
+export const SUPPORT = 'support.m5r.test';
 export const run = Date.now().toString(36);
 export const step = (name: string) => console.log(`- ${name}`);
 export const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
@@ -63,7 +64,7 @@ export async function start() {
     const { app } = await buildApp({
       port, host: '127.0.0.1', publicOrigin: url, dataDir: mkdtempSync(join(tmpdir(), 'm5r-')),
       webRoot: join(import.meta.dirname, '../web/dist'), dnsServers: [dns.address], turnUrls: [], turnSecret: '',
-      adminDomains: [ADMIN], fileMaxMb: 25, fileQuotaMb: 100,
+      adminDomains: [ADMIN], supportDomain: SUPPORT, fileMaxMb: 25, fileQuotaMb: 100,
     });
     await app.listen({ port, host: '127.0.0.1' });
     stop = () => app.close();

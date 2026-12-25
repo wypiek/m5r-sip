@@ -21,6 +21,8 @@ export type ChatsOptions = {
   tell(domain: string, msg: ServerMessage): void;
   /** Someone should hear about this message even if they are not looking. */
   notify(domain: string, message: Message, chat: { kind: Chat['kind']; name: string }): void;
+  /** The secretary's domain. It writes to staff, but nobody reads what is sent to it. */
+  support?: string | null;
 };
 
 /**
@@ -86,7 +88,7 @@ export class Chats {
   /** The file, if it was sent in a message this person can see. */
   file(me: string, fileId: string) {
     return this.#db.get<FileInfo>(
-      `SELECT f.id, f.name, f.type, f.size FROM files f
+      `SELECT f.id, f.name, f.type, f.size, f.seconds FROM files f
        JOIN messages m ON m.id = f.message_id
        JOIN members me ON me.chat_id = m.chat_id AND me.domain = ? AND m.id > me.since
        WHERE f.id = ?`, me, fileId,
@@ -118,6 +120,18 @@ export class Chats {
     if (introduced) this.#tellMembers(message.chatId, { t: 'chats' });
     this.#publish(message);
     return message;
+  }
+
+  /** Written by the server itself, so nobody's rules about who may write apply. The files must belong to `from`. */
+  post(from: string, to: string, body: string, files: string[]) {
+    const message = this.#db.tx(() => {
+      const { chatId } = this.#between(from, to);
+      const row = this.#insert(chatId, from, null, body);
+      for (const id of files) this.#db.run('UPDATE files SET message_id = ? WHERE id = ? AND owner = ? AND message_id IS NULL', row.id, id, from);
+      return this.#withFiles([row])[0]!;
+    });
+    this.#tellMembers(message.chatId, { t: 'chats' });
+    this.#publish(message);
   }
 
   /** Take back one of your own messages, for everyone. */
@@ -236,11 +250,12 @@ export class Chats {
     return { chatId, introduced: false };
   }
 
-  /** The chat between two people, made or repaired as needed. */
-  #direct(me: string, rawDomain: string) {
+  /** Throws, with the reason, unless `me` may write to them. Returns the domain. */
+  checkWritable(me: string, rawDomain: string) {
     const domain = normalizeDomain(rawDomain);
     if (!domain) throw new UserError('That is not a domain.');
     if (domain === me) throw new UserError('That is your own domain.');
+    if (domain === this.#o.support) throw new UserError(`${domain} only takes calls. Call it to talk to someone or to leave a voice message.`, 403);
     if (!this.#o.store.getAccount(domain)) throw new UserError(`${domain} is not on M5R yet.`, 404);
 
     const key = [me, domain].sort().join(' ');
@@ -250,9 +265,21 @@ export class Chats {
     }
     if (this.#o.store.isBlocked(me, domain)) throw new UserError(`You blocked ${domain}. Unblock them to write to them.`);
 
+    return domain;
+  }
+
+  /** The chat between two people, if they may write to each other. */
+  #direct(me: string, rawDomain: string) {
+    return this.#between(me, this.checkWritable(me, rawDomain));
+  }
+
+  /** Makes or repairs the chat between two people as needed. */
+  #between(me: string, domain: string) {
+    const key = [me, domain].sort().join(' ');
+    const found = this.#db.get<{ id: string }>('SELECT id FROM chats WHERE direct_key = ?', key);
     const chatId = found?.id ?? randomUUID();
     if (!found) {
-      this.#checkRoom(me);
+      if (me !== this.#o.support) this.#checkRoom(me);
       this.#db.run("INSERT INTO chats (id, kind, direct_key, created_at) VALUES (?, 'direct', ?, ?)", chatId, key, Date.now());
     }
     const present = new Set(this.#members(chatId).map((m) => m.domain));
@@ -281,7 +308,7 @@ export class Chats {
   /** May `from` write to `to`, or put them in a group? Same rules as for calls. */
   #reachable(to: string, from: string) {
     const account = this.#o.store.getAccount(to);
-    if (!account || this.#o.store.isBlocked(to, from)) return false;
+    if (!account || to === this.#o.support || this.#o.store.isBlocked(to, from)) return false;
     return account.callPolicy === 'anyone' || this.#o.store.isContact(to, from);
   }
 
@@ -339,7 +366,7 @@ export class Chats {
     if (!rows.length) return [];
     const marks = rows.map(() => '?').join(',');
     const files = this.#db.all<FileInfo & { messageId: number }>(
-      `SELECT id, name, type, size, message_id AS messageId FROM files WHERE message_id IN (${marks}) ORDER BY created_at, rowid`,
+      `SELECT id, name, type, size, seconds, message_id AS messageId FROM files WHERE message_id IN (${marks}) ORDER BY created_at, rowid`,
       ...rows.map((r) => r.id),
     );
     return rows.map((r) => ({

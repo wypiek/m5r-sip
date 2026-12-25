@@ -1,4 +1,4 @@
-import { Maximize2, MessageSquare, Mic, MicOff, Minimize2, Phone as PhoneIcon, PhoneOff, SlidersHorizontal, SwitchCamera, Video, VideoOff, Volume2 } from 'lucide-react';
+import { Maximize2, MessageSquareQuote, MessageSquare, Mic, MicOff, Minimize2, Phone as PhoneIcon, PhoneOff, RotateCw, Send, SlidersHorizontal, Trash2, SwitchCamera, Video, VideoOff, Volume2 } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { Me } from '../../../server/src/protocol.ts';
@@ -6,11 +6,13 @@ import { CallOptions, Clock, Media, OVER } from '../CallParts.tsx';
 import type { Names } from '../ChatsView.tsx';
 import { DomainField, FitDomain } from '../FitDomain.tsx';
 import { useLook } from '../look.ts';
+import { usePhoto } from '../Face.tsx';
 import { nativeApp, onNative, tellNative } from '../native.ts';
-import type { Phone, PhoneState } from '../phone.ts';
+import { CAN_LEAVE_MESSAGE, type Phone, type PhoneState } from '../phone.ts';
 import { go } from '../router.ts';
 import { useBack } from '../ui.tsx';
 import { Handset } from './Handset.tsx';
+import { DeskMenu, Keypad } from './Keypad.tsx';
 
 const typing = (el: EventTarget | null) => el instanceof HTMLElement && el.matches('input, textarea, select');
 
@@ -20,6 +22,12 @@ function Key({ icon, children, look = '', ...rest }: { icon: ReactNode; children
 
 const android = nativeApp === 'android';
 const touch = matchMedia('(pointer: coarse)').matches;
+
+/** Their picture where the telephone would be, if they have one. */
+function Portrait({ domain }: { domain: string }) {
+  const photo = usePhoto(domain);
+  return photo ? <img className="portrait" src={photo} alt="" draggable={false} /> : <Handset />;
+}
 
 /**
  * On a computer, the left half of the window. Calls happen in here, so the book
@@ -39,7 +47,7 @@ export function Telephone({ me, state, phone, nameOf, query, onType, away = fals
   corner?: ReactNode;
 }) {
   const pocket = useLook() === 'pocket';
-  const { call, camera, muted, online } = state;
+  const { call, camera, muted, online, tape } = state;
   const { phase } = call;
   const body = useRef<HTMLElement>(null);
   const [turn, setTurn] = useState(0);
@@ -77,7 +85,8 @@ export function Telephone({ me, state, phone, nameOf, query, onType, away = fals
         return;
       }
       if (typing(e.target)) return;
-      if (e.key === 'Escape' && phase !== 'live') phone.hangup();
+      if (phase === 'desk') phone.press(e.key);
+      if (e.key === 'Escape' && phase !== 'live' && !phone.state.tape) phone.hangup();
       if (e.key.toLowerCase() === 'm' && phase === 'live') phone.toggleMute();
     };
     addEventListener('keydown', onKey);
@@ -121,16 +130,24 @@ export function Telephone({ me, state, phone, nameOf, query, onType, away = fals
     );
   }
 
+  const recording = call.phase === 'voicemail' || (call.phase === 'desk' && call.step.then === 'record');
+  const recorder = !recording ? null : !tape ? 'Leave a voice message' : tape.stage === 'recording' ? <>Recording <Clock since={tape.since} /></>
+    : tape.stage === 'sending' ? 'Sending your message' : `Not sent. ${tape.problem}`;
   let status: ReactNode;
   if (call.phase === 'outgoing') status = call.callId ? 'Ringing' : 'Calling';
-  else if (call.phase === 'incoming') status = call.video ? 'Incoming video call' : 'Incoming call';
+  else if (recorder) status = recorder;
+  else if (call.phase === 'desk') status = call.step.title;
+  else if (call.phase === 'voicemail') status = '';
+  else if (call.phase === 'incoming') status = call.via ? 'Support call' : call.video ? 'Incoming video call' : 'Incoming call';
   else if (call.phase === 'answering') status = 'Connecting';
-  else if (call.phase === 'over') status = OVER[call.reason];
+  else if (call.phase === 'over') status = call.note ?? OVER[call.reason];
   else if (!call.since) status = 'Connecting';
   else if (!call.connected) status = 'Connection lost. Getting it back';
   else status = <Clock since={call.since} />;
-  const name = nameOf(call.peer);
-  const look = call.phase === 'live' ? `live${showVideo ? ' video' : ''}${wide ? ' wide' : ''}` : call.phase === 'over' ? 'over' : 'ringing';
+  // To support staff the secretary shows other people, one at a time.
+  const who = (call.phase === 'desk' && call.step.about) || call.peer;
+  const name = nameOf(who);
+  const look = call.phase === 'live' || call.phase === 'desk' || call.phase === 'voicemail' ? `live${showVideo ? ' video' : ''}${wide ? ' wide' : ''}` : call.phase === 'over' ? 'over' : 'ringing';
   const write = () => {
     setTucked(pocket);
     go(`/chats/@${call.peer}`);
@@ -140,14 +157,14 @@ export function Telephone({ me, state, phone, nameOf, query, onType, away = fals
     <section ref={body} className={`telephone ${look}${tucked ? ' tucked' : ''}`} data-phase={phase} aria-label={`Call with ${name || call.peer}`}>
       {tucked && <button className="strip" onClick={() => setTucked(false)}><PhoneIcon size={18} /><b>{name || call.peer}</b>{status}</button>}
       <div className="window">
-        {!showVideo && <Handset />}
+        {call.phase === 'desk' && !recording ? <DeskMenu step={call.step} onPress={(k) => phone.press(k)} /> : !showVideo && <Portrait domain={who} />}
         {/* Also plays the sound, so it stays mounted when there is no picture. */}
         {call.phase === 'live' && <Media stream={call.remote} className="remote" speaker={state.devices.speaker} />}
         {camera && <Media stream={camera} muted className={state.selfie ? 'self-view mirrored' : 'self-view'} />}
       </div>
       <div className="caller">
         <p className="who">{name || ' '}</p>
-        <FitDomain text={call.peer} max={wide ? 28 : 44} />
+        <FitDomain text={who} max={wide ? 28 : 44} />
         <p className="call-status" role="status">{status}</p>
         {noCamera && <p className="call-status">Your camera is blocked, missing or in use.</p>}
       </div>
@@ -170,9 +187,16 @@ export function Telephone({ me, state, phone, nameOf, query, onType, away = fals
               : <Key icon={<MessageSquare />} onClick={write}>Message</Key>}
           </>
         )}
-        {call.phase === 'over'
+        {call.phase === 'desk' && !recording && <Keypad onPress={(k) => phone.press(k)} />}
+        {recording && tape && (tape.stage === 'failed'
+          ? <Key look="green full" icon={<RotateCw />} onClick={() => phone.sendTape()}>Try again</Key>
+          : <Key look="green full" icon={<Send />} disabled={tape.stage === 'sending'} onClick={() => phone.sendTape()}>Send</Key>)}
+        {call.phase === 'over' && CAN_LEAVE_MESSAGE.includes(call.reason) && (
+          <Key look="full" icon={<MessageSquareQuote />} onClick={() => phone.leaveMessage(call.peer)}>Leave a voice message</Key>
+        )}
+        {recording ? <Key look="red full" icon={<Trash2 />} onClick={() => phone.discardTape()}>{tape ? "Don't send" : 'Cancel'}</Key> : call.phase === 'over'
           ? <Key look="full" icon={<PhoneOff />} onClick={() => phone.hangup()} autoFocus>Close</Key>
-          : <Key look={call.phase === 'incoming' && call.video ? 'red' : 'red full'} icon={<PhoneOff />} onClick={() => phone.hangup()}>{call.phase === 'incoming' ? 'Decline' : call.phase === 'live' ? 'Hang up' : 'Cancel'}</Key>}
+          : <Key look={call.phase === 'incoming' && call.video ? 'red' : 'red full'} icon={<PhoneOff />} onClick={() => phone.hangup()}>{call.phase === 'incoming' ? 'Decline' : call.phase === 'live' || call.phase === 'desk' ? 'Hang up' : 'Cancel'}</Key>}
       </div>
       {line}
       {options && createPortal(<CallOptions state={state} phone={phone} onClose={() => setOptions(false)} />, pocket ? document.body : document.getElementById('sheet')!)}

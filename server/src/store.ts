@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto';
 import type { Database } from './db.ts';
 import { UserError } from './errors.ts';
-import type { AdminAccount, CallPolicy, Contact, Device, HistoryEntry, Invite } from './protocol.ts';
+import type { AdminAccount, CallPolicy, Contact, Device, HistoryEntry, Invite, Person } from './protocol.ts';
 
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
@@ -13,7 +13,7 @@ export const RELEASE_AFTER = 3 * DAY;
 const HISTORY_KEEP = 200;
 
 
-export type Account = { domain: string; dnsToken: string; callPolicy: CallPolicy; missingSince: number | null };
+export type Account = { domain: string; name: string; dnsToken: string; callPolicy: CallPolicy; missingSince: number | null };
 export type Session = { id: string; domain: string };
 
 const secret = () => randomBytes(32).toString('base64url');
@@ -73,7 +73,7 @@ export class Store {
 
   getAccount(domain: string) {
     return this.#db.get<Account>(
-      'SELECT domain, dns_token AS dnsToken, call_policy AS callPolicy, missing_since AS missingSince FROM accounts WHERE domain = ?',
+      'SELECT domain, name, dns_token AS dnsToken, call_policy AS callPolicy, missing_since AS missingSince FROM accounts WHERE domain = ?',
       domain,
     );
   }
@@ -86,9 +86,76 @@ export class Store {
     this.#db.run('DELETE FROM accounts WHERE domain = ?', domain);
   }
 
+  /**
+   * The server's own domain, which nobody can sign in to. It is an account so
+   * that it can take part in chats, and the missing DNS token is what marks it.
+   */
+  reserve(domain: string | null, name: string) {
+    this.#db.tx(() => {
+      this.#db.run("DELETE FROM accounts WHERE dns_token = '' AND domain IS NOT ?", domain);
+      if (!domain) return;
+      const now = Date.now();
+      this.#db.run(
+        `INSERT INTO accounts (domain, name, dns_token, created_at, checked_at) VALUES (?, ?, '', ?, ?)
+         ON CONFLICT DO UPDATE SET name = excluded.name, dns_token = '', missing_since = NULL`, domain, name, now, now,
+      );
+      this.#db.run('DELETE FROM sessions WHERE domain = ?', domain);
+    });
+  }
+
+  // --- How people present themselves -------------------------------------------
+
+  /** `me` does not get to see people who blocked them. */
+  people(me: string, domains: string[]): Person[] {
+    return this.#db.all<Person>(
+      `SELECT a.domain, a.name, p.id AS photo FROM accounts a LEFT JOIN photos p ON p.domain = a.domain
+       WHERE a.domain IN (${domains.map(() => '?').join(',')}) AND NOT EXISTS (SELECT 1 FROM blocks b WHERE b.owner = a.domain AND b.domain = ?)`,
+      ...domains, me,
+    );
+  }
+  person(domain: string) {
+    return this.people(domain, [domain])[0]!;
+  }
+  /** Who would like to hear that this person changed their name or picture. */
+  acquaintances(domain: string) {
+    return this.#db.all<{ domain: string }>(
+      `SELECT owner AS domain FROM contacts WHERE domain = ?1
+       UNION SELECT o.domain FROM members m JOIN members o ON o.chat_id = m.chat_id WHERE m.domain = ?1
+       EXCEPT SELECT domain FROM blocks WHERE owner = ?1`, domain,
+    ).map((d) => d.domain);
+  }
+  setName(domain: string, name: string) {
+    this.#db.run('UPDATE accounts SET name = ? WHERE domain = ?', name, domain);
+  }
+  setPhoto(domain: string, photo: { type: string; bytes: Buffer } | null) {
+    // A new id every time, so that browsers can keep a picture for good.
+    if (photo) this.#db.run('INSERT OR REPLACE INTO photos VALUES (?, ?, ?, ?)', domain, randomUUID(), photo.type, photo.bytes);
+    else this.#db.run('DELETE FROM photos WHERE domain = ?', domain);
+  }
+  photo(id: string) {
+    return this.#db.get<{ type: string; bytes: Uint8Array }>('SELECT type, bytes FROM photos WHERE id = ?', id);
+  }
+
+  // --- People who called support and still need an answer ------------------------
+
+  supportRequests() {
+    return this.#db.all<{ domain: string; kind: 'missed' | 'voice'; at: number }>('SELECT domain, kind, at FROM support_requests ORDER BY at');
+  }
+  putSupportRequest(domain: string, kind: 'missed' | 'voice') {
+    if (!this.getAccount(domain)) return;
+    // Whoever left a message should not turn into someone who merely tried.
+    this.#db.run(
+      `INSERT INTO support_requests VALUES (?, ?, ?)
+       ON CONFLICT DO UPDATE SET at = excluded.at, kind = CASE WHEN kind = 'voice' THEN kind ELSE excluded.kind END`, domain, kind, Date.now(),
+    );
+  }
+  deleteSupportRequest(domain: string) {
+    this.#db.run('DELETE FROM support_requests WHERE domain = ?', domain);
+  }
+
   accountsToRecheck(olderThan: number, limit: number) {
     return this.#db.all<{ domain: string; dnsToken: string }>(
-      'SELECT domain, dns_token AS dnsToken FROM accounts WHERE checked_at < ? ORDER BY checked_at LIMIT ?', olderThan, limit,
+      "SELECT domain, dns_token AS dnsToken FROM accounts WHERE checked_at < ? AND dns_token != '' ORDER BY checked_at LIMIT ?", olderThan, limit,
     );
   }
 
@@ -274,7 +341,7 @@ export class Store {
   accounts(): AdminAccount[] {
     return this.#db.all<AdminAccount>(
       `SELECT a.domain, a.created_at AS createdAt, COUNT(s.id) AS devices, MAX(s.last_seen) AS lastSeen
-       FROM accounts a LEFT JOIN sessions s ON s.domain = a.domain GROUP BY a.domain ORDER BY a.created_at DESC LIMIT 1000`,
+       FROM accounts a LEFT JOIN sessions s ON s.domain = a.domain WHERE a.dns_token != '' GROUP BY a.domain ORDER BY a.created_at DESC LIMIT 1000`,
     );
   }
 
@@ -283,6 +350,7 @@ export class Store {
   prune(now = Date.now()) {
     this.#db.run('DELETE FROM claims WHERE expires_at <= ?', now);
     this.#db.run('DELETE FROM link_codes WHERE expires_at <= ?', now);
+    this.#db.run('DELETE FROM support_requests WHERE at <= ?', now - 30 * DAY);
     this.#db.run('DELETE FROM sessions WHERE last_seen <= ?', now - SESSION_TTL);
   }
 }

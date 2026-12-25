@@ -86,6 +86,11 @@ export class Push {
     for (const set of this.#listeners.values()) for (const l of set) l.close(1012, 'restarting');
   }
 
+  /** An app is connected right now, so it will certainly ring. */
+  isListening(domain: string) {
+    return this.#listeners.has(domain);
+  }
+
   canReach(domain: string) {
     return this.#listeners.has(domain) || this.#subscriptions(domain).length > 0;
   }

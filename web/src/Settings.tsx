@@ -3,9 +3,10 @@ import type { CallPolicy, Me } from '../../server/src/protocol.ts';
 import { api } from './api.ts';
 import { canPush, forgetPush, needsInstall, turnOffPush, turnOnPush } from './notifications.ts';
 import { nativeApp, tellNative } from './native.ts';
+import { Profile } from './Profile.tsx';
 import { CopyRow, Panel, shareUrl, type Act } from './ui.tsx';
 
-export function Settings({ me, act, onClose }: { me: Me; act: Act; onClose(): void }) {
+export function Settings({ me, act, onClose, onCall }: { me: Me; act: Act; onClose(): void; onCall(domain: string): void }) {
   const [code, setCode] = useState<string | null>(null);
   const onlyDevice = me.devices.length === 1;
 
@@ -26,6 +27,8 @@ export function Settings({ me, act, onClose }: { me: Me; act: Act; onClose(): vo
 
   return (
     <Panel title="Settings" onClose={onClose}>
+      <Profile me={me} act={act} />
+
       <section>
         <h3>Your link</h3>
         <p className="note">Anyone who opens this can call or message you. It shows your domain when you post it.</p>
@@ -91,6 +94,14 @@ export function Settings({ me, act, onClose }: { me: Me; act: Act; onClose(): vo
           <ul className="plain">
             {me.blocks.map((d) => <li key={d}><span>{d}</span><button className="text-button" onClick={() => act(api.unblock(d))}>Unblock</button></li>)}
           </ul>
+        </section>
+      )}
+
+      {me.support && (
+        <section>
+          <h3>Help</h3>
+          <p className="note">Call {me.support} to talk to someone or to leave a voice message.</p>
+          <button className="button small" onClick={() => onCall(me.support!)}>Call support</button>
         </section>
       )}
 

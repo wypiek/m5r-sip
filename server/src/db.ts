@@ -132,6 +132,23 @@ export const MIGRATIONS = [
   CREATE TABLE bans (domain TEXT PRIMARY KEY, created_at INTEGER NOT NULL) STRICT;
   ALTER TABLE claims ADD COLUMN invite TEXT;
   `,
+  `
+  ALTER TABLE accounts ADD COLUMN name TEXT NOT NULL DEFAULT '';
+  CREATE TABLE photos (
+    domain TEXT PRIMARY KEY REFERENCES accounts ON DELETE CASCADE,
+    id TEXT NOT NULL UNIQUE,
+    type TEXT NOT NULL,
+    bytes BLOB NOT NULL
+  ) STRICT;
+  -- Set for recordings: how many seconds.
+  ALTER TABLE files ADD COLUMN seconds INTEGER;
+  -- People who called support and still need an answer.
+  CREATE TABLE support_requests (
+    domain TEXT PRIMARY KEY REFERENCES accounts ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    at INTEGER NOT NULL
+  ) STRICT;
+  `,
 ];
 
 /** Thin convenience layer over SQLite, shared by the stores. */

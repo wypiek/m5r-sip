@@ -8,6 +8,7 @@ export function Admin({ act }: { act: Act }) {
   const [note, setNote] = useState('');
   const [domain, setDomain] = useState('');
   const [filter, setFilter] = useState('');
+  const [staff, setStaff] = useState('');
   const load = useCallback(() => api.admin().then(setInfo), []);
   useEffect(() => void act(load()), [act, load]);
   if (!info) return <main />;
@@ -39,6 +40,29 @@ export function Admin({ act }: { act: Act }) {
           </div>
         ))}
       </section>
+
+      {info.support && (
+        <section>
+          <h2>Support</h2>
+          <p className="note">Calls to {info.support.domain} are answered by the secretary, who puts them through to these people. When one of them calls it, they get the support desk: callers on hold, people to call back, and more.</p>
+          <label className="choice">
+            <input type="checkbox" checked={info.support.open} onChange={(e) => change(api.setSupportOpen(e.target.checked))} />
+            Open: put callers through
+          </label>
+          <form className="inline" onSubmit={async (e) => { e.preventDefault(); if (await change(api.addStaff(staff))) setStaff(''); }}>
+            <input value={staff} onChange={(e) => setStaff(e.target.value.trim())} placeholder="alice.com" aria-label="Domain to add to staff" autoCapitalize="none" spellCheck={false} />
+            <button className="button small" disabled={!staff}>Add to staff</button>
+          </form>
+          <ul className="plain">
+            {info.support.staff.map((s) => (
+              <li key={s.domain}>
+                <span>{s.domain}<small>{[s.admin ? 'Admin' : '', s.on ? '' : 'Switched their support calls off'].filter(Boolean).join(', ')}</small></span>
+                {!s.admin && <button className="text-button" onClick={() => change(api.removeStaff(s.domain))}>Remove</button>}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       <section>
         <h2>Banned domains</h2>

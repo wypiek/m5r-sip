@@ -1,4 +1,4 @@
-import type { AdminInfo, CallPolicy, Chat, Claim, ClaimCheck, FileInfo, Info, Invite, Me, Message, SendMessage } from '../../server/src/protocol.ts';
+import type { AdminInfo, CallPolicy, Chat, Claim, ClaimCheck, FileInfo, Info, Invite, Me, Message, Person, SendMessage } from '../../server/src/protocol.ts';
 
 export class ApiError extends Error {
   status: number;
@@ -34,6 +34,10 @@ export const api = {
   checkClaim: (c: Pick<Claim, 'id' | 'secret'>) => request<ClaimCheck>('POST', `/api/claims/${seg(c.id)}/check`, { secret: c.secret }),
   link: (code: string) => request<{ domain: string }>('POST', '/api/link', { code }),
   createLinkCode: () => request<{ code: string; expiresAt: number }>('POST', '/api/link-codes'),
+  people: (domains: string[]) => request<Person[]>('GET', `/api/people?domains=${domains.map(seg).join(',')}`),
+  setName: (name: string) => request<void>('PUT', '/api/me/name', { name }),
+  setPhoto: (photo: File) => request<void>('PUT', '/api/me/photo', photo),
+  deletePhoto: () => request<void>('DELETE', '/api/me/photo'),
   setCallPolicy: (callPolicy: CallPolicy) => request<void>('PATCH', '/api/me', { callPolicy }),
   deleteAccount: () => request<void>('DELETE', '/api/me'),
   signOutDevice: (id: string) => request<void>('DELETE', `/api/devices/${seg(id)}`),
@@ -48,7 +52,11 @@ export const api = {
     request<{ messages: Message[]; more: boolean }>('GET', `/api/chats/${seg(id)}/messages${before ? `?before=${before}` : ''}`),
   send: (msg: SendMessage) => request<Message>('POST', '/api/messages', msg),
   deleteMessage: (id: number) => request<void>('DELETE', `/api/messages/${id}`),
-  upload: (file: File) => request<FileInfo>('POST', `/api/files?${new URLSearchParams({ name: file.name, type: file.type })}`, file),
+  /** `seconds` makes it a voice message. */
+  upload: (file: File, seconds?: number) =>
+    request<FileInfo>('POST', `/api/files?${new URLSearchParams({ name: file.name, type: file.type, ...(seconds ? { seconds: String(seconds) } : {}) })}`, file),
+  /** Fails, with the reason, if this person does not take messages from us. */
+  mayWrite: (domain: string) => request<void>('GET', `/api/writable/${seg(domain)}`),
   markRead: (id: string, upTo: number) => request<void>('PUT', `/api/chats/${seg(id)}/read`, { upTo }),
   mute: (id: string, muted: boolean) => request<void>('PUT', `/api/chats/${seg(id)}/muted`, { muted }),
   createGroup: (name: string, members: string[]) => request<{ id: string }>('POST', '/api/chats', { name, members }),
@@ -62,6 +70,9 @@ export const api = {
 
   admin: () => request<AdminInfo>('GET', '/api/admin'),
   setInviteOnly: (inviteOnly: boolean) => request<void>('PATCH', '/api/admin', { inviteOnly }),
+  setSupportOpen: (supportOpen: boolean) => request<void>('PATCH', '/api/admin', { supportOpen }),
+  addStaff: (domain: string) => request<void>('PUT', `/api/admin/staff/${seg(domain)}`),
+  removeStaff: (domain: string) => request<void>('DELETE', `/api/admin/staff/${seg(domain)}`),
   createInvite: (note: string) => request<Invite>('POST', '/api/admin/invites', { note }),
   deleteInvite: (code: string) => request<void>('DELETE', `/api/admin/invites/${seg(code)}`),
   ban: (domain: string) => request<void>('PUT', `/api/admin/bans/${seg(domain)}`),

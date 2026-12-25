@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import type { Chat, Me } from '../../server/src/protocol.ts';
 import { api } from './api.ts';
+import { Face } from './Face.tsx';
 import type { Chats } from './chats.ts';
 import type { Names } from './ChatsView.tsx';
 import { go } from './router.ts';
@@ -42,6 +43,7 @@ export function ChatInfo({ me, chat, nameOf, act, chats, onClose }: { me: Me; ch
           <ul className="plain">
             {chat.members.map((m) => (
               <li key={m.domain}>
+                <Face domain={m.domain} name={nameOf(m.domain)} />
                 <span>{m.domain === me.domain ? 'You' : nameOf(m.domain) || m.domain}<small>{[m.domain === me.domain || nameOf(m.domain) ? m.domain : '', m.admin ? 'Admin' : ''].filter(Boolean).join(', ')}</small></span>
                 {admin && m.domain !== me.domain && <button className="text-button" onClick={() => change(api.removeMember(chat.id, m.domain))}>Remove</button>}
               </li>

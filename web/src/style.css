@@ -145,6 +145,7 @@ input.fit-text::placeholder { color: var(--line); opacity: 1; }
 .chat-list li a:hover { background: color-mix(in srgb, var(--ink) 5%, transparent); }
 .chat-list li a[aria-current] { background: color-mix(in srgb, var(--ink) 9%, transparent); }
 .chat-title { display: flex; align-items: center; gap: 0.4rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-size: 1.0625rem; }
+.chat-title > span { overflow: hidden; text-overflow: ellipsis; }
 .chat-last { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--quiet); }
 .chat-list time { color: var(--quiet); font-size: 0.9375rem; }
 .chat-list .badge { justify-self: end; }

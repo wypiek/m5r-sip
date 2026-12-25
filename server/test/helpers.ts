@@ -44,7 +44,7 @@ export async function startServer(opts: AppOptions = {}, dnsCount = 1, overrides
     {
       port: 0, host: '127.0.0.1', publicOrigin: ORIGIN, dataDir, webRoot: '/nonexistent',
       dnsServers: dns.map((d) => d.address), turnUrls: ['turn:turn.test:3478'], turnSecret: 'x'.repeat(32),
-      adminDomains: [], fileMaxMb: 1, fileQuotaMb: 2, ...overrides,
+      supportDomain: 'support.m5r.test', adminDomains: [], fileMaxMb: 1, fileQuotaMb: 2, ...overrides,
     },
     opts,
   );

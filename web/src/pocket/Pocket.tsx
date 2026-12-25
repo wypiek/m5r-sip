@@ -5,6 +5,7 @@ import { api } from '../api.ts';
 import { ChatsView } from '../ChatsView.tsx';
 import { Calls, Notices, People, type Desk } from '../desk/Desk.tsx';
 import { Telephone } from '../desk/Telephone.tsx';
+import { Face } from '../Face.tsx';
 import { onNative, tellNative } from '../native.ts';
 import { go, linkTo } from '../router.ts';
 import { Settings } from '../Settings.tsx';
@@ -52,9 +53,9 @@ export function Pocket({ me, phone, chats, state, chatState, unread, path, act, 
         <div className="sheet" key={path.split('/')[1]}>
           {path.startsWith('/chats') ? <ChatsView {...{ path, me, chats, phone, nameOf, act }} state={chatState} />
             : path === '/calls' ? <Calls {...book} nameOf={nameOf} />
-              : path === '/settings' ? <Settings me={me} act={act} onClose={() => go('/')} />
+              : path === '/settings' ? <Settings me={me} act={act} onClose={() => go('/')} onCall={(d) => phone.dial(d, false)} />
                 : path === '/admin' && me.admin ? <Admin act={act} />
-                  : <People {...book} filter="" />}
+                  : <People {...book} nameOf={nameOf} filter="" />}
         </div>
       )}
       <nav className="tabs" aria-label="Main">
@@ -63,15 +64,17 @@ export function Pocket({ me, phone, chats, state, chatState, unread, path, act, 
         {tab('/calls', <Clock size={22} />, 'Calls')}
         {tab('/chats', <MessageSquare size={22} />, 'Chats', unread)}
       </nav>
-      {person && <Person key={person} domain={person} {...{ me, phone, act }} onClose={() => setPerson(null)} />}
+      {person && <Person key={person} domain={person} {...{ me, phone, act, nameOf }} onClose={() => setPerson(null)} />}
     </div>
   );
 }
 
 /** Someone's index card, pulled up from the bottom. */
-function Person({ domain, me, phone, act, onClose }: { domain: string; onClose(): void } & Pick<ComponentProps<typeof Desk>, 'me' | 'phone' | 'act'>) {
+function Person({ domain, me, phone, act, nameOf, onClose }: { domain: string; onClose(): void } & Pick<ComponentProps<typeof Desk>, 'me' | 'phone' | 'act' | 'nameOf'>) {
   const contact = me.contacts.find((c) => c.domain === domain);
-  const [name, setName] = useState(contact?.name ?? '');
+  const own = nameOf(domain);
+  const [name, setName] = useState(own);
+  useEffect(() => setName(own), [own]);
   const blocked = me.blocks.includes(domain);
   useBack(onClose);
   const call = (video: boolean) => {
@@ -80,9 +83,8 @@ function Person({ domain, me, phone, act, onClose }: { domain: string; onClose()
   };
   return (
     <div className="scrim" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <section className="person" role="dialog" aria-modal="true" aria-label={contact?.name || domain}>
-        <h2>{contact?.name || domain}</h2>
-        {contact?.name && <p>{domain}</p>}
+      <section className="person" role="dialog" aria-modal="true" aria-label={own || domain}>
+        <div className="person-head"><Face domain={domain} name={own} /><div><h2>{own || domain}</h2>{own && <p>{domain}</p>}</div></div>
         <div className="keys">
           <button className="key green full" onClick={() => call(false)}><PhoneIcon /><span>Call</span></button>
           <button className="key" onClick={() => call(true)}><Video /><span>Video call</span></button>
@@ -92,7 +94,7 @@ function Person({ domain, me, phone, act, onClose }: { domain: string; onClose()
           <>
             <form className="inline" onSubmit={async (e) => { e.preventDefault(); if (await act(api.putContact(domain, name))) onClose(); }}>
               <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Name" aria-label={`Name for ${domain}`} maxLength={80} />
-              <button className="button small" disabled={!!contact && name === contact.name}>{contact ? 'Rename' : 'Add to book'}</button>
+              <button className="button small" disabled={!!contact && name === own}>{contact ? 'Rename' : 'Add to book'}</button>
             </form>
             <div className="row-links">
               {contact && <button className="text-button" onClick={async () => { if (await act(api.deleteContact(domain))) onClose(); }}>Remove from book</button>}

@@ -140,3 +140,15 @@ html.in-pocket { --gutter: 1.25rem; -webkit-tap-highlight-color: transparent; ov
 }
 
 @media (prefers-reduced-motion: reduce) { .pocket *, .in-pocket .panel { animation: none !important; } }
+
+/* --- The secretary's keypad --- */
+.in-pocket .keypad { flex: 1 1 100%; gap: 0.5rem; }
+.in-pocket .keypad .key { min-height: 3rem; font-size: 1.375rem; }
+.in-pocket .desk-menu button { min-height: 2.75rem; }
+@media (max-height: 46rem) { .in-pocket .desk-menu button { min-height: 2.4rem; } .in-pocket .telephone[data-phase='desk'] .who { min-height: 0; } }
+@media (max-height: 38rem) { .desk-menu p { display: none; } }
+@media (max-height: 27rem) and (min-width: 30.01rem) {
+  .in-pocket .telephone[data-phase='desk']:not(.tucked) { grid-template-rows: minmax(0, 1fr) 0 auto 0; }
+  .in-pocket .keypad { grid-template-columns: repeat(3, 1fr); }
+}
+@media (max-height: 27rem) { .in-pocket .keypad .key { min-height: 2.5rem; } .in-pocket .telephone[data-phase='desk'] .key.full { min-height: 2.75rem; } }
