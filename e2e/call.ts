@@ -30,7 +30,13 @@ async function flowing(page: Page, kind: 'audio' | 'frames') {
     await page.waitForTimeout(150);
     if ((await received(page))[kind] > from + 5) return;
   }
-  assert.fail(`no ${kind} arriving`);
+  const state = await page.evaluate(async () => {
+    const pc = (window as any).pcs.at(-1) as RTCPeerConnection;
+    const media: unknown[] = [];
+    (await pc.getStats()).forEach((s) => /-rtp$/.test(s.type) && s.kind === 'video' && media.push(s));
+    return { signaling: pc.signalingState, connection: pc.connectionState, ice: pc.iceConnectionState, media };
+  });
+  assert.fail(`no ${kind} arriving: ${JSON.stringify(state)}`);
 }
 
 const { person, signUp, finish, errors } = await start();

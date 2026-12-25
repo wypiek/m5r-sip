@@ -12,11 +12,22 @@ import { button, run, start, step } from './setup.ts';
 const PKG = 'uk.m5r.app';
 const APK = join(import.meta.dirname, '../apps/android/app/build/outputs/apk/debug/app-debug.apk');
 const { SHOTS } = process.env;
-const adb = (...args: string[]) => execFileSync('adb', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+/** Emulators drop off adb now and then, and are back a moment later. */
+function adbRaw(args: string[], input?: string, tries = 3): Buffer {
+  try {
+    return execFileSync('adb', args, { input, maxBuffer: 64 * 1024 * 1024, stdio: 'pipe' });
+  } catch (err) {
+    if (tries <= 1 || !/device offline|error: closed|no devices/.test(String((err as { stderr?: Buffer }).stderr))) throw err;
+    console.log('  (lost the phone, waiting for it)');
+    execFileSync('adb', ['wait-for-device'], { timeout: 30_000 });
+    return adbRaw(args, input, tries - 1);
+  }
+}
+const adb = (...args: string[]) => adbRaw(args).toString();
 const sh = (command: string) => adb('shell', command);
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const photo = (name: string) => {
-  if (SHOTS) writeFileSync(join(SHOTS, `android-${name}.png`), execFileSync('adb', ['exec-out', 'screencap', '-p'], { maxBuffer: 64 * 1024 * 1024 }));
+  if (SHOTS) writeFileSync(join(SHOTS, `android-${name}.png`), adbRaw(['exec-out', 'screencap', '-p']));
 };
 async function until<T>(what: string, look: () => T | Promise<T>, tries = 40): Promise<NonNullable<T>> {
   for (let i = 0; i < tries; i++) {
@@ -81,7 +92,7 @@ try {
   // Through localhost, which counts as secure, so the page may use the microphone.
   adb('reverse', `tcp:${new URL(url).port}`, `tcp:${new URL(url).port}`);
   const prefs = `<?xml version="1.0" encoding="utf-8" standalone="yes" ?><map><string name="server">${url}</string><boolean name="askedForBattery" value="true" /></map>`;
-  execFileSync('adb', ['shell', `run-as ${PKG} sh -c 'mkdir -p shared_prefs && cat > shared_prefs/m5r.xml'`], { input: prefs });
+  adbRaw(['shell', `run-as ${PKG} sh -c 'mkdir -p shared_prefs && cat > shared_prefs/m5r.xml'`], prefs);
   sh(`dumpsys deviceidle whitelist +${PKG}`);
   const page = async () => (await device.webView({ pkg: PKG })).page();
   const launch = () => sh(`am start -n ${PKG}/.MainActivity`);
