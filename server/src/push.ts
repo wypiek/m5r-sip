@@ -2,7 +2,7 @@ import { generateRequestDetails, generateVAPIDKeys } from 'web-push';
 import type { Database } from './db.ts';
 import { UserError } from './errors.ts';
 import type { PushPayload } from './protocol.ts';
-import type { Store } from './store.ts';
+import type { Session, Store } from './store.ts';
 
 /**
  * Subscriptions are web addresses chosen by the client that we then send
@@ -13,6 +13,10 @@ const isPushService = (url: URL) => url.protocol === 'https:' && !url.port && SE
 
 type Subscription = { sessionId: string; endpoint: string; p256dh: string; auth: string };
 type SendOptions = { ttl: number; topic?: string; skip?: Set<string> };
+
+/** An app that keeps its own connection open instead of using a push service. */
+export type Listener = { session: Session; send(payload: PushPayload): void; close(code: number, reason: string): void };
+const MAX_LISTENERS_PER_DOMAIN = 20;
 
 export type PushOptions = {
   db: Database;
@@ -29,6 +33,7 @@ export class Push {
   #privateKey: string;
   #o: PushOptions;
   #subject: string;
+  #listeners = new Map<string, Set<Listener>>();
 
   constructor(o: PushOptions) {
     this.#o = o;
@@ -60,12 +65,37 @@ export class Push {
     return !!this.#o.db.get('SELECT 1 FROM push_subscriptions WHERE session_id = ?', sessionId);
   }
 
+  /** Returns how to stop, or null if there are too many already. */
+  listen(listener: Listener) {
+    const { domain } = listener.session;
+    let set = this.#listeners.get(domain);
+    if (!set) this.#listeners.set(domain, (set = new Set()));
+    if (set.size >= MAX_LISTENERS_PER_DOMAIN) return null;
+    set.add(listener);
+    return () => {
+      if (set.delete(listener) && !set.size && this.#listeners.get(domain) === set) this.#listeners.delete(domain);
+    };
+  }
+
+  /** After a sign-out, takeover or release. */
+  kick(domain: string, sessionId?: string) {
+    for (const l of [...(this.#listeners.get(domain) ?? [])]) if (!sessionId || l.session.id === sessionId) l.close(4001, 'signed out');
+  }
+
+  shutdown() {
+    for (const set of this.#listeners.values()) for (const l of set) l.close(1012, 'restarting');
+  }
+
   canReach(domain: string) {
-    return this.#subscriptions(domain).length > 0;
+    return this.#listeners.has(domain) || this.#subscriptions(domain).length > 0;
   }
 
   /** The payload is encrypted for the browser; the push service in between can't read it. */
   send(domain: string, payload: PushPayload, { ttl, topic, skip }: SendOptions) {
+    for (const l of this.#listeners.get(domain) ?? []) {
+      // The Android app does the ringing itself, whether or not M5R is on screen.
+      if (payload.type !== 'message' || !skip?.has(l.session.id)) l.send(payload);
+    }
     for (const sub of this.#subscriptions(domain)) if (!skip?.has(sub.sessionId)) void this.#post(sub, payload, ttl, topic);
   }
 

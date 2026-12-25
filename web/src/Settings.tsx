@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { CallPolicy, Me } from '../../server/src/protocol.ts';
 import { api } from './api.ts';
 import { canPush, forgetPush, needsInstall, turnOffPush, turnOnPush } from './notifications.ts';
+import { nativeApp, tellNative } from './native.ts';
 import { CopyRow, Panel, shareUrl, type Act } from './ui.tsx';
 
 export function Settings({ me, act, onClose }: { me: Me; act: Act; onClose(): void }) {
@@ -40,7 +41,12 @@ export function Settings({ me, act, onClose }: { me: Me; act: Act; onClose(): vo
 
       <section>
         <h3>Notifications</h3>
-        {me.push ? (
+        {nativeApp ? (
+          <>
+            <p className="note">This app rings and shows new messages even when its window is closed.</p>
+            <button className="button small" onClick={() => tellNative({ t: 'app-settings' })}>App settings</button>
+          </>
+        ) : me.push ? (
           <>
             <p className="note">This device rings and shows new messages even when M5R is closed.</p>
             <button className="button small" onClick={() => act(turnOffPush())}>Turn off on this device</button>
@@ -55,6 +61,11 @@ export function Settings({ me, act, onClose }: { me: Me; act: Act; onClose(): vo
             {needsInstall
               ? 'On an iPhone or iPad, first add M5R to your home screen from the Share menu. Then open it from there and come back to this setting.'
               : 'This browser can’t show notifications while M5R is closed.'}
+          </p>
+        )}
+        {!nativeApp && (
+          <p className="note">
+            There is also <a href="https://github.com/wypiek/m5r-sip/releases/latest" target="_blank" rel="noopener noreferrer">an M5R app</a> for Windows, macOS, Linux and Android.
           </p>
         )}
       </section>

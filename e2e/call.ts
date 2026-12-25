@@ -30,6 +30,15 @@ async function flowing(page: Page, kind: 'audio' | 'frames') {
     await page.waitForTimeout(150);
     if ((await received(page))[kind] > from + 5) return;
   }
+  // What everyone in this browser sees, since the cause may be at the other end.
+  for (const p of page.context().browser()!.contexts().flatMap((c) => c.pages())) {
+    console.log(p === page ? 'waiting side:' : 'other side:', await p.evaluate(async () => {
+      const pc = (window as any).pcs.at(-1) as RTCPeerConnection;
+      const stats: string[] = [];
+      (await pc.getStats()).forEach((s) => /-rtp$|media-source|candidate-pair|^transport/.test(s.type) && stats.push(JSON.stringify(s)));
+      return [pc.signalingState, pc.connectionState, pc.iceConnectionState, ...pc.getTransceivers().map((t) => `${t.direction} ${t.currentDirection} ${t.sender.track?.readyState} muted=${t.sender.track?.muted}`), ...stats].join('\n');
+    }));
+  }
   assert.fail(`no ${kind} arriving`);
 }
 
@@ -45,6 +54,7 @@ try {
   step('video call: ring, answer, picture and sound both ways');
   await alice.getByLabel('Domain to call').fill(B);
   await shot(alice, 'home-empty');
+  await button(bob, 'Settings').click(); // Must not be in the way of the call.
   await button(alice, 'Video call').click();
   await status(alice).getByText('Ringing').waitFor();
   await bob.getByText('Incoming video call').waitFor();

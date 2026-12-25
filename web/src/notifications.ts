@@ -1,4 +1,5 @@
 import { api } from './api.ts';
+import { tellNative } from './native.ts';
 import { go } from './router.ts';
 
 const WANTED = 'm5r-push';
@@ -60,6 +61,8 @@ export async function forgetPush() {
 }
 
 export async function clearNotifications(tag: string) {
+  tellNative({ t: 'read', chatId: tag });
   const registration = await navigator.serviceWorker?.getRegistration();
-  for (const n of (await registration?.getNotifications({ tag })) ?? []) n.close();
+  // Android's WebView has service workers, but not this.
+  for (const n of (await registration?.getNotifications?.({ tag })) ?? []) n.close();
 }

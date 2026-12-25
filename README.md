@@ -6,11 +6,37 @@ you at `alice.com`.
 
 - **`server/`**: Node + SQLite. Accounts, DNS checks, messages, push notifications, and the signalling that sets up calls.
 - **`web/`**: React client.
+- **`apps/desktop`**: Electron app for Windows, macOS and Linux. **`apps/android`**: Kotlin app.
 - **coturn**: relays media when two people's networks can't connect directly.
 
 M5R speaks its own small protocol ([`server/src/protocol.ts`](server/src/protocol.ts)) over
 WebSocket, with WebRTC for media. It is not the SIP protocol, so SIP phones and other SIP
 providers can't connect to it.
+
+## Apps
+
+| | Download | First start |
+| --- | --- | --- |
+| Windows | [M5R-windows.exe](https://github.com/wypiek/m5r-sip/releases/latest/download/M5R-windows.exe) | "Windows protected your PC": choose **More info**, then **Run anyway**. |
+| macOS | [Apple chip](https://github.com/wypiek/m5r-sip/releases/latest/download/M5R-mac-arm64.dmg), [Intel](https://github.com/wypiek/m5r-sip/releases/latest/download/M5R-mac-x64.dmg) | macOS refuses at first. Open **System Settings > Privacy & Security** and choose **Open Anyway**. |
+| Ubuntu, Debian | [M5R-linux-amd64.deb](https://github.com/wypiek/m5r-sip/releases/latest/download/M5R-linux-amd64.deb) | `sudo apt install ./M5R-linux-amd64.deb` |
+| Other Linux | [M5R-linux-x86_64.AppImage](https://github.com/wypiek/m5r-sip/releases/latest/download/M5R-linux-x86_64.AppImage) | `chmod +x M5R-linux-x86_64.AppImage`, then open it. |
+| Android 10+ | [M5R-android.apk](https://github.com/wypiek/m5r-sip/releases/latest/download/M5R-android.apk) | Allow your browser to install apps when Android asks. |
+
+[All files](https://github.com/wypiek/m5r-sip/releases/latest), including Linux on ARM. The warnings appear because the apps are not signed with a paid
+Microsoft or Apple certificate.
+
+The apps start with `twitter.democrat`. To use another M5R server, open **App settings**. They show the page from
+the server, so updating the server updates what you see in them too.
+
+**On a computer**, closing the window leaves M5R running next to the clock, so that you can be called. Calls then show up
+on a small card that floats above your other windows. You can type a domain without clicking anywhere first, right-click
+people for more, and switch pages with Ctrl+1, 2 and 3. On Windows and
+with the AppImage, updates install by themselves. On macOS and with the `.deb`, M5R tells you when there is one.
+
+**On Android**, M5R keeps a connection to your server open instead of using Google's push service. That is what the
+permanent "Ready for calls" notification is about, which you can hide. When M5R asks to always run in the background,
+allow it, or calls won't ring while the phone sleeps. New versions have to be installed by hand.
 
 ## Deploy
 
@@ -25,6 +51,16 @@ You need a Linux server with Docker Engine running, Docker Compose and Caddy.
    | 80/tcp, 443/tcp, 443/udp | Caddy |
    | 3478/tcp, 3478/udp | Call relay |
    | 49152–49407/udp | Relayed media |
+
+   With `firewalld` (Oracle Linux, Fedora, RHEL), services and ports go in separate commands:
+
+   ```sh
+   sudo firewall-cmd --permanent --add-service=http --add-service=https
+   sudo firewall-cmd --permanent --add-port=443/udp --add-port=3478/tcp --add-port=3478/udp --add-port=49152-49407/udp
+   sudo firewall-cmd --reload
+   ```
+
+   Cloud providers such as Oracle Cloud have a second firewall in their console. Open the same ports there.
 
 3. **Start M5R**:
 
@@ -94,6 +130,17 @@ when the link is posted somewhere.
 fail on the rare networks that allow nothing but ports 80 and 443. International
 domains show in their `xn--` form, so look-alike letters can't pass for someone else's name.
 
+## Release the apps
+
+GitHub builds and tests the apps on every push. To publish a new version, change `version` in
+`apps/desktop/package.json` (Android uses the same one) and merge that into `main`. The release appears by itself
+once all tests have passed.
+
+The Android app needs a signing key, once: run `apps/android/new-key.sh`, and add what it prints as a secret named
+`ANDROID_KEY` under **Settings > Secrets and variables > Actions** on GitHub. Keep the file `m5r-android.p12` somewhere
+safe. Without that same key, phones refuse every later update. If a release came out before you added the secret,
+run the workflow again under **Actions > M5R > Run workflow**, and the Android app is added to it.
+
 ## Develop
 
 Needs Node 22.18 or newer.
@@ -105,5 +152,12 @@ npm run dev:web      # http://localhost:5173
 
 npm run typecheck
 npm test             # server, against a fake DNS server
-npm run build && npm run e2e   # real browsers calling and writing to each other (npx playwright install chromium)
+npm run build && npm run e2e   # real browsers calling and writing to each other, one as the Android app (npx playwright install chromium)
+
+npm ci --prefix apps/desktop
+npm start --prefix apps/desktop           # the desktop app
+npm run e2e:desktop                       # and its test
+
+(cd apps/android && ./gradlew assembleDebug)   # needs the Android SDK
+npm run e2e:android                       # with a phone or emulator connected; wipes M5R from it
 ```

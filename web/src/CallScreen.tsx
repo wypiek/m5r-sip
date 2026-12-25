@@ -2,10 +2,11 @@ import { Mic, MicOff, Phone as PhoneIcon, PhoneOff, SlidersHorizontal, SwitchCam
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { FitDomain } from './FitDomain.tsx';
 import { duration } from './Home.tsx';
+import { nativeApp } from './native.ts';
 import type { DeviceKind, OverReason, Phone, PhoneState } from './phone.ts';
 import { Panel, useDisplaySize } from './ui.tsx';
 
-const OVER: Record<OverReason, string> = {
+export const OVER: Record<OverReason, string> = {
   ended: 'Call ended',
   cancelled: 'Call ended',
   declined: 'Declined',
@@ -19,13 +20,13 @@ const OVER: Record<OverReason, string> = {
   invalid: "That can't be called. Enter someone else's domain, like alice.com.",
   lost: 'Connection lost',
   offline: "You're offline. M5R will reconnect by itself.",
-  'mic-blocked': 'M5R needs your microphone. Allow it in your browser’s settings for this site.',
+  'mic-blocked': `M5R needs your microphone. Allow it in ${nativeApp ? 'the system settings' : 'your browser’s settings for this site'}.`,
   'mic-missing': 'No microphone found. Plug one in and try again.',
   'no-media': 'Your microphone could not be started. Another app may be using it.',
   failed: 'The call could not connect',
 };
 
-function Media({ stream, muted, className, speaker }: { stream: MediaStream; muted?: boolean; className: string; speaker?: string }) {
+export function Media({ stream, muted, className, speaker }: { stream: MediaStream; muted?: boolean; className: string; speaker?: string }) {
   const ref = useRef<HTMLVideoElement>(null);
   useEffect(() => {
     // Not in every browser. If the speaker is gone, sound stays on the default one.
@@ -43,7 +44,7 @@ const KINDS: { kind: DeviceKind; input: MediaDeviceKind; label: string }[] = [
   { kind: 'camera', input: 'videoinput', label: 'Camera' },
 ];
 
-function CallOptions({ state, phone, onClose }: { state: PhoneState; phone: Phone; onClose(): void }) {
+export function CallOptions({ state, phone, onClose }: { state: PhoneState; phone: Phone; onClose(): void }) {
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const [code, setCode] = useState<string | null>(null);
   useEffect(() => {
@@ -53,7 +54,7 @@ function CallOptions({ state, phone, onClose }: { state: PhoneState; phone: Phon
     void phone.safetyCode().then(setCode, () => {});
     return () => navigator.mediaDevices.removeEventListener('devicechange', read);
   }, [phone]);
-  const canChooseSpeaker = 'setSinkId' in HTMLMediaElement.prototype;
+  const canChooseSpeaker = nativeApp !== 'android' && 'setSinkId' in HTMLMediaElement.prototype;
 
   return (
     <Panel title="Call options" onClose={onClose}>
@@ -81,7 +82,7 @@ function CallOptions({ state, phone, onClose }: { state: PhoneState; phone: Phon
   );
 }
 
-function Clock({ since }: { since: number }) {
+export function Clock({ since }: { since: number }) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 500);

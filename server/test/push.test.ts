@@ -76,12 +76,12 @@ test('a closed app rings, and can answer once it opens', async () => {
   const browser = await subscribed(b);
   a.dial('b1.test', 'r', true);
   const { callId } = await a.next('calling');
-  assert.deepEqual(await browser.until(1), [{ type: 'call', callId, from: 'a1.test', video: true }]);
+  assert.deepEqual(await browser.until(1), [{ type: 'call', callId, from: 'a1.test', name: '', video: true }]);
   const sock = await b.connect();
   await sock.next('incoming');
   sock.send({ t: 'accept', callId });
   await a.next('accepted');
-  assert.deepEqual((await browser.until(2))[1], { type: 'call-over', callId, from: 'a1.test', missed: false });
+  assert.deepEqual((await browser.until(2))[1], { type: 'call-over', callId, from: 'a1.test', name: '', missed: false });
   assert.equal(browser.got[0]!.topic, browser.got[1]!.topic, 'the second replaces the first if the device was offline');
 });
 

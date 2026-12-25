@@ -4,8 +4,9 @@ addEventListener('activate', (e) => e.waitUntil(clients.claim()));
 
 function describe(p) {
   const base = { icon: '/icon-192.png', badge: '/badge.png' };
+  const who = p.name || p.from;
   if (p.type === 'call') {
-    return [`${p.from} is calling`, {
+    return [`${who} is calling`, {
       ...base, tag: p.callId, renotify: true, requireInteraction: true, vibrate: [400, 200, 400, 200, 400],
       body: p.video ? 'Video call. Open M5R to answer.' : 'Open M5R to answer.', data: { path: '/' },
     }];
@@ -13,8 +14,8 @@ function describe(p) {
   if (p.type === 'call-over') {
     // Browsers insist that every push shows something, so replace the ringing one.
     return p.missed
-      ? [`Missed call from ${p.from}`, { ...base, tag: p.callId, data: { path: '/' } }]
-      : [`Call from ${p.from}`, { ...base, tag: p.callId, silent: true, body: 'Handled on another device.', data: { path: '/' } }];
+      ? [`Missed call from ${who}`, { ...base, tag: p.callId, data: { path: '/' } }]
+      : [`Call from ${who}`, { ...base, tag: p.callId, silent: true, body: 'Handled on another device.', data: { path: '/' } }];
   }
   return [p.title, { ...base, tag: p.chatId, renotify: true, body: p.body, data: { path: `/chats/${p.chatId}` } }];
 }

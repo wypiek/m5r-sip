@@ -21,6 +21,34 @@ export const run = Date.now().toString(36);
 export const step = (name: string) => console.log(`- ${name}`);
 export const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 
+/** Runs in every page before its own code. */
+export function listenIn(relay: boolean) {
+  const w = window as any;
+  const Native = RTCPeerConnection;
+  w.pcs = [];
+  w.RTCPeerConnection = class extends Native {
+    constructor(cfg: RTCConfiguration) {
+      super(relay ? { ...cfg, iceTransportPolicy: 'relay' } : cfg);
+      w.pcs.push(this);
+    }
+  };
+  // Listen in on what the page plays, so tests can tell sound from silence.
+  const connect = AudioNode.prototype.connect as (...args: any[]) => any;
+  (AudioNode.prototype as any).connect = function (this: AudioNode, to: any, ...rest: any[]) {
+    if (to instanceof AudioDestinationNode) {
+      const ear = this.context.createAnalyser();
+      connect.call(this, ear);
+      (w.ears ??= []).push(ear);
+    }
+    return connect.call(this, to, ...rest);
+  };
+  w.loudness = () => Math.max(0, ...(w.ears ?? []).map((ear: AnalyserNode) => {
+    const data = new Float32Array(ear.fftSize);
+    ear.getFloatTimeDomainData(data);
+    return Math.max(...data);
+  }));
+}
+
 export async function start() {
   const dns = await fakeDns(Number(DNS_PORT ?? 0), DNS_PORT ? '0.0.0.0' : '127.0.0.1');
   let url = M5R_URL!;
@@ -49,36 +77,13 @@ export async function start() {
     url,
     dns,
     errors,
-    async person(name: string, options: BrowserContextOptions = {}, path = '/') {
+    /** `before` runs in the page ahead of its own code. */
+    async person(name: string, options: BrowserContextOptions = {}, path = '/', before?: () => void) {
       const context = await browser.newContext({
         permissions: ['camera', 'microphone', 'notifications', 'clipboard-write', 'clipboard-read'], ignoreHTTPSErrors: true, colorScheme: DARK ? 'dark' : 'light', ...options,
       });
-      await context.addInitScript((relay) => {
-        const w = window as any;
-        const Native = RTCPeerConnection;
-        w.pcs = [];
-        w.RTCPeerConnection = class extends Native {
-          constructor(cfg: RTCConfiguration) {
-            super(relay ? { ...cfg, iceTransportPolicy: 'relay' } : cfg);
-            w.pcs.push(this);
-          }
-        };
-        // Listen in on what the page plays, so tests can tell sound from silence.
-        const connect = AudioNode.prototype.connect as (...args: any[]) => any;
-        (AudioNode.prototype as any).connect = function (this: AudioNode, to: any, ...rest: any[]) {
-          if (to instanceof AudioDestinationNode) {
-            const ear = this.context.createAnalyser();
-            connect.call(this, ear);
-            (w.ears ??= []).push(ear);
-          }
-          return connect.call(this, to, ...rest);
-        };
-        w.loudness = () => Math.max(0, ...(w.ears ?? []).map((ear: AnalyserNode) => {
-          const data = new Float32Array(ear.fftSize);
-          ear.getFloatTimeDomainData(data);
-          return Math.max(...data);
-        }));
-      }, !!RELAY);
+      await context.addInitScript(listenIn, !!RELAY);
+      if (before) await context.addInitScript(before);
       const page = await context.newPage();
       page.on('pageerror', (e) => errors.push(`${name}: ${e.message}`));
       page.on('dialog', (d) => d.accept());

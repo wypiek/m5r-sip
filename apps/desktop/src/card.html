@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="content-security-policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; font-src 'self'" />
+    <title>M5R call</title>
+    <style>
+      @font-face { font-family: Archivo; src: url(../assets/archivo.woff2); font-weight: 100 900; font-stretch: 62% 125%; }
+      * { box-sizing: border-box; }
+      body { --body: #ffc31f; --ink: #14170f; --key: #f0ae00; margin: 0; height: 100vh; display: flex; flex-direction: column; justify-content: space-between; padding: 12px 16px 14px; background: var(--body); color: var(--ink); font: 15px/1.35 Archivo, system-ui, sans-serif; user-select: none; -webkit-app-region: drag; overflow: hidden; }
+      body.live { --body: #0d5f3c; --ink: #eafff1; --key: #17734b; }
+      h1 { margin: 0; font-size: 25px; font-weight: 700; line-height: 1.2; letter-spacing: -0.02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      p { margin: 0; font-weight: 500; font-variant-numeric: tabular-nums; }
+      div { display: flex; gap: 8px; -webkit-app-region: no-drag; }
+      button { flex: 1; min-height: 38px; padding: 0 8px 3px; border: 0; border-radius: 8px; background: var(--key); color: var(--ink); font: inherit; font-weight: 600; box-shadow: inset 0 -3px rgb(0 0 0 / 0.3); }
+      button:active { box-shadow: inset 0 2px rgb(0 0 0 / 0.3); padding: 3px 8px 0; }
+      button:hover { filter: brightness(1.1); }
+      button:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+      .answer { background: #0d5f3c; color: #eafff1; }
+      .hangup { background: #b3261e; color: #fff; }
+      [hidden] { display: none; }
+    </style>
+  </head>
+  <body>
+    <header><h1></h1><p></p></header>
+    <div>
+      <button class="answer" data-do="answer" data-in="incoming">Answer</button>
+      <button data-do="mute" data-in="live">Mute</button>
+      <button data-do="open" data-in="live outgoing">Open</button>
+      <button class="hangup" data-do="hangup" data-in="incoming outgoing live"></button>
+    </div>
+    <script src="card.js"></script>
+  </body>
+</html>

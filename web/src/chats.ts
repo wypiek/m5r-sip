@@ -31,6 +31,8 @@ export class Chats {
   me = '';
   /** The chat on screen, if any. */
   active: string | null = null;
+  /** Someone wrote, and it is not on screen. */
+  onNews: (message: Message) => void = () => {};
   #listeners = new Set<() => void>();
   #refreshing: Promise<void> | null = null;
   #stale = false;
@@ -63,12 +65,16 @@ export class Chats {
       void this.refresh();
     } else if (msg.t === 'message') {
       this.#store(msg.message);
-      void this.refresh();
-      const { chatId, sender, deleted, event } = msg.message;
-      if (sender === this.me || deleted || event) return;
-      const seen = chatId === this.active && !document.hidden;
-      if (!seen && !this.state.list?.find((c) => c.id === chatId)?.muted) play('message');
+      void this.refresh().then(() => this.#announce(msg.message));
     }
+  }
+
+  #announce(message: Message) {
+    const { chatId, sender, deleted, event } = message;
+    if (sender === this.me || deleted || event || this.find(chatId)?.muted) return;
+    if (chatId === this.active && !document.hidden) return;
+    play('message');
+    this.onNews(message);
   }
 
   /** Reload the list. Calls made while one is under way are merged into a single repeat. */
