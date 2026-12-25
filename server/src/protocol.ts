@@ -23,6 +23,8 @@ export type ClientMessage =
   | { t: 'signal'; callId: string; data: unknown }
   /** Re-attach to a call after the socket dropped. */
   | { t: 'resume'; callId: string }
+  /** Whether someone is looking at this device right now. */
+  | { t: 'visible'; visible: boolean }
   | { t: 'pong' };
 
 export type IceServer = { urls: string[]; username?: string; credential?: string };
@@ -43,7 +45,11 @@ export type ServerMessage =
   | { t: 'signal'; callId: string; data: unknown }
   | { t: 'ended'; callId: string | null; ref: string | null; reason: EndReason }
   /** Contacts, blocks, devices or history changed: refetch. */
-  | { t: 'changed' };
+  | { t: 'changed' }
+  /** A new message, or a changed version of one you already have. */
+  | { t: 'message'; message: Message }
+  /** You joined or left a chat, or its name, members, or your read position changed: refetch the list. */
+  | { t: 'chats' };
 
 export type CallPolicy = 'anyone' | 'contacts';
 
@@ -67,6 +73,10 @@ export type HistoryEntry = {
 
 export type Me = {
   domain: string;
+  /** May use the admin page. */
+  admin: boolean;
+  /** This device gets push notifications. */
+  push: boolean;
   callPolicy: CallPolicy;
   record: DnsRecord;
   /** Set when the DNS record has disappeared: the domain is released at this time. */
@@ -76,3 +86,70 @@ export type Me = {
   blocks: string[];
   history: HistoryEntry[];
 };
+
+/** What anyone may know before signing in. */
+export type Info = { inviteOnly: boolean; pushKey: string; maxFileBytes: number };
+
+export type Invite = { code: string; note: string; createdAt: number; usedBy: string | null };
+export type AdminAccount = { domain: string; createdAt: number; devices: number; lastSeen: number | null };
+export type AdminInfo = { inviteOnly: boolean; invites: Invite[]; bans: string[]; accounts: AdminAccount[] };
+
+/** What arrives in the service worker. */
+export type PushPayload =
+  | { type: 'call'; callId: string; from: string; video: boolean }
+  | { type: 'call-over'; callId: string; from: string; missed: boolean }
+  | { type: 'message'; chatId: string; title: string; body: string };
+
+// --- Messages ---------------------------------------------------------------
+
+export type FileInfo = { id: string; name: string; type: string; size: number };
+
+export type ChatEvent =
+  | 'created'
+  | 'renamed' // body: the new name
+  | 'added' // body: who
+  | 'removed' // body: who
+  | 'left'
+  /** `sender` signed up from scratch. It may have a new owner. */
+  | 'new-owner';
+
+export type Message = {
+  /** Increases over time, across all chats. */
+  id: number;
+  chatId: string;
+  sender: string;
+  /** null for something a person wrote. */
+  event: ChatEvent | null;
+  body: string;
+  files: FileInfo[];
+  sentAt: number;
+  deleted: boolean;
+};
+
+export type Member = { domain: string; admin: boolean };
+
+export type Chat = {
+  id: string;
+  kind: 'direct' | 'group';
+  /** Groups only. */
+  name: string;
+  /** Direct chats only: the other person. */
+  peer: string | null;
+  members: Member[];
+  muted: boolean;
+  last: Message | null;
+  unread: number;
+};
+
+export type SendMessage = {
+  /** An existing chat, or a domain to write to directly. */
+  to: { chatId: string } | { domain: string };
+  body: string;
+  files: string[];
+  /** Chosen by the client. Sending the same one again does not post twice. */
+  nonce: string;
+};
+
+export const MAX_MESSAGE_LENGTH = 4000;
+export const MAX_FILES_PER_MESSAGE = 10;
+export const MAX_GROUP_SIZE = 100;

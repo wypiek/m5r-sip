@@ -3,17 +3,27 @@ import rateLimit from '@fastify/rate-limit';
 import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
 import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { dailyBackup } from './backup.ts';
+import { Chats } from './chats.ts';
 import type { Config } from './config.ts';
+import { Database } from './db.ts';
 import { DnsVerifier } from './dns.ts';
 import { normalizeDomain, recordName, recordValue } from './domain.ts';
+import { UserError } from './errors.ts';
+import { Files } from './files.ts';
 import { Hub, type HubOptions } from './hub.ts';
-import type { Claim, ClaimCheck, DnsRecord, Me } from './protocol.ts';
+import { Limiter } from './limiter.ts';
+import { registerPages } from './pages.ts';
+import type { ChatEvent, Claim, ClaimCheck, DnsRecord, Info, Me, Message } from './protocol.ts';
+import { Push, type PushOptions } from './push.ts';
+import { adminRoutes, isInviteOnly } from './routes/admin.ts';
+import { chatRoutes } from './routes/chats.ts';
 import { RELEASE_AFTER, SESSION_TTL, type Session, Store } from './store.ts';
 import { iceServers } from './turn.ts';
-import { registerPages } from './pages.ts';
 import { attachWebSocket } from './ws.ts';
 
-export type AppOptions = Pick<HubOptions, 'ringMs' | 'graceMs'> & { logger?: boolean };
+export type AppOptions = Pick<HubOptions, 'ringMs' | 'graceMs'> & { logger?: boolean; allowPush?: PushOptions['allow'] };
 
 const RECHECK_EVERY = 12 * 3600_000;
 
@@ -27,10 +37,48 @@ function deviceLabel(ua = '') {
   return `${browser} on ${os}`;
 }
 
+const EVENT_TEXT: Partial<Record<ChatEvent, string>> = { created: 'added you to this group', added: 'added you to this group' };
+
+/** What a message looks like in a notification. */
+function preview({ event, body, files }: Message) {
+  if (event) return EVENT_TEXT[event] ?? '';
+  if (body) return body.length > 200 ? `${body.slice(0, 200)}…` : body;
+  return files.length === 1 ? `Sent ${files[0]!.name}` : `Sent ${files.length} files`;
+}
+
 export async function buildApp(cfg: Config, opts: AppOptions = {}) {
-  const store = new Store(cfg.dbPath);
+  const db = new Database(join(cfg.dataDir, 'm5r.db'));
+  const store = new Store(db);
+  const files = new Files(db, join(cfg.dataDir, 'files'), cfg.fileMaxMb, cfg.fileQuotaMb);
   const verifier = new DnsVerifier(cfg.dnsServers);
-  const hub = new Hub({ store, ice: (id) => iceServers(cfg, id), ringMs: opts.ringMs, graceMs: opts.graceMs });
+  const push = new Push({
+    db, store, origin: cfg.publicOrigin, allow: opts.allowPush,
+    onError: (err) => app.log.warn(err, 'push failed'),
+  });
+  const RING_TTL = Math.ceil((opts.ringMs ?? 45_000) / 1000);
+  const topic = (callId: string) => callId.replaceAll('-', '');
+  const hub = new Hub({
+    store, ice: (id) => iceServers(cfg, id), ringMs: opts.ringMs, graceMs: opts.graceMs,
+    pager: {
+      canReach: (domain) => push.canReach(domain),
+      ring: ({ id, from, to, video }) =>
+        push.send(to, { type: 'call', callId: id, from, video }, { ttl: RING_TTL, topic: topic(id), skip: hub.watching(to) }),
+      stop: ({ id, from, to }, missed) =>
+        push.send(to, { type: 'call-over', callId: id, from, missed }, { ttl: missed ? 24 * 3600 : RING_TTL, topic: topic(id), skip: hub.watching(to) }),
+    },
+  });
+  const chats = new Chats({
+    db, store,
+    tell: (domain, msg) => hub.tell(domain, msg),
+    notify: (domain, message, chat) => {
+      const sender = store.contactName(domain, message.sender) || message.sender;
+      const payload = chat.kind === 'group'
+        ? { title: chat.name, body: `${sender}${message.event ? ' ' : ': '}${preview(message)}` }
+        : { title: sender, body: preview(message) };
+      push.send(domain, { type: 'message', chatId: message.chatId, ...payload }, { ttl: 7 * 24 * 3600, skip: hub.watching(domain) });
+    },
+  });
+  const writes = new Limiter(40, 2);
 
   const secure = cfg.publicOrigin.startsWith('https:');
   const cookieName = secure ? '__Host-m5r' : 'm5r';
@@ -38,7 +86,13 @@ export async function buildApp(cfg: Config, opts: AppOptions = {}) {
   const app = Fastify({ logger: opts.logger ?? false, trustProxy: (_addr: string, hop: number) => hop === 0, bodyLimit: 16 * 1024 });
 
   await app.register(cookie);
-  await app.register(rateLimit, { max: 300, timeWindow: '1 minute' });
+  await app.register(rateLimit, { max: 600, timeWindow: '1 minute' });
+
+  app.setErrorHandler((err: Error & { statusCode?: number }, req, reply) => {
+    const status = err.statusCode ?? 500;
+    if (status >= 500) req.log.error(err);
+    return reply.code(status).send({ error: status >= 500 ? 'M5R had a problem. Try again in a moment.' : err.message });
+  });
 
   const wsOrigin = cfg.publicOrigin.replace(/^http/, 'ws');
   app.addHook('onRequest', async (req, reply) => {
@@ -72,12 +126,26 @@ export async function buildApp(cfg: Config, opts: AppOptions = {}) {
 
   app.get('/healthz', { config: { rateLimit: false } }, async () => ({ ok: true }));
 
+  app.get('/api/info', async (): Promise<Info> => ({ inviteOnly: isInviteOnly(store), pushKey: push.publicKey, maxFileBytes: files.maxBytes }));
+
   // --- Signing in ---------------------------------------------------------------
 
-  app.post<{ Body: { domain?: unknown } | null }>('/api/claims', { config: tight }, async (req, reply): Promise<Claim | undefined> => {
+  /** Coming back to a domain that is already here never takes an invite. */
+  const needsInvite = (domain: string) => isInviteOnly(store) && !store.getAccount(domain) && !cfg.adminDomains.includes(domain);
+  const refuseBanned = (domain: string) => {
+    if (store.isBanned(domain)) throw new UserError(`${domain} can't be used on this server.`, 403);
+  };
+
+  app.post<{ Body: { domain?: unknown; invite?: unknown } | null }>('/api/claims', { config: tight }, async (req, reply): Promise<Claim | undefined> => {
     const domain = normalizeDomain(req.body?.domain);
     if (!domain) return reply.code(400).send({ error: 'That is not a domain. Try something like alice.com or call.alice.com.' });
-    const { token, ...claim } = store.createClaim(domain);
+    refuseBanned(domain);
+    const typed = req.body?.invite;
+    const invite = typeof typed === 'string' ? store.findInvite(typed) : null;
+    if (needsInvite(domain) && !invite) {
+      throw new UserError(typed ? 'That invite is wrong or was already used.' : 'You need an invite to join.', 403);
+    }
+    const { token, ...claim } = store.createClaim(domain, invite);
     return { ...claim, domain, record: dnsRecord(domain, token), taken: !!store.getAccount(domain) };
   });
 
@@ -89,9 +157,10 @@ export async function buildApp(cfg: Config, opts: AppOptions = {}) {
     const status = await verifier.check(claim.domain, claim.token);
     if (status !== 'present') return { status: status === 'absent' ? 'pending' : 'dns-error' };
 
+    refuseBanned(claim.domain);
     // Before the swap, so an ongoing call is not written into the new account's history.
     hub.kick(claim.domain);
-    const done = store.completeClaim(req.params.id, deviceLabel(req.headers['user-agent']));
+    const done = store.completeClaim(req.params.id, deviceLabel(req.headers['user-agent']), needsInvite(claim.domain));
     if (!done) return reply.code(409).send({ error: 'This request was already used.' });
     signIn(reply, done.token);
     return { status: 'verified', domain: done.domain };
@@ -117,6 +186,8 @@ export async function buildApp(cfg: Config, opts: AppOptions = {}) {
       signIn(reply, req.cookies[cookieName]!); // slide the cookie's expiry along with the session's
       return {
         domain,
+        admin: cfg.adminDomains.includes(domain),
+        push: push.isOn(id),
         callPolicy: account.callPolicy,
         record: dnsRecord(domain, account.dnsToken),
         releaseAt: account.missingSince === null ? null : account.missingSince + RELEASE_AFTER,
@@ -141,6 +212,20 @@ export async function buildApp(cfg: Config, opts: AppOptions = {}) {
       store.deleteAccount(domain);
       return signOut(reply).code(204).send();
     });
+
+    api.put<{ Body: { endpoint?: unknown; keys?: { p256dh?: unknown; auth?: unknown } } | null }>('/api/push', async (req, reply) => {
+      const { endpoint, keys } = req.body ?? {};
+      push.subscribe(session(req).id, { endpoint, p256dh: keys?.p256dh, auth: keys?.auth });
+      return reply.code(204).send();
+    });
+    api.delete('/api/push', async (req, reply) => {
+      push.unsubscribe(session(req).id);
+      return reply.code(204).send();
+    });
+
+    const me = (req: FastifyRequest) => session(req).domain;
+    chatRoutes(api, { chats, files, me, writes });
+    await api.register(async (scope) => adminRoutes(scope, { store, hub, adminDomains: cfg.adminDomains, me }));
 
     api.post('/api/link-codes', async (req) => store.createLinkCode(session(req).domain));
 
@@ -209,18 +294,24 @@ export async function buildApp(cfg: Config, opts: AppOptions = {}) {
       } else hub.notifyChanged(domain);
     }
   };
-  let rechecking = false;
+  const housekeep = async () => {
+    store.prune();
+    hub.prune();
+    writes.prune();
+    await files.prune();
+    await dailyBackup(db, join(cfg.dataDir, 'backups'));
+    await recheckDomains();
+  };
+  let busy = false;
   const housekeeping = setInterval(async () => {
-    if (rechecking) return;
-    rechecking = true;
+    if (busy) return;
+    busy = true;
     try {
-      store.prune();
-      hub.prune();
-      await recheckDomains();
+      await housekeep();
     } catch (err) {
       app.log.error(err, 'housekeeping failed');
     } finally {
-      rechecking = false;
+      busy = false;
     }
   }, 10 * 60_000);
   housekeeping.unref();
@@ -229,7 +320,7 @@ export async function buildApp(cfg: Config, opts: AppOptions = {}) {
     clearInterval(housekeeping);
     hub.shutdown();
   });
-  app.addHook('onClose', async () => store.close());
+  app.addHook('onClose', async () => db.close());
 
-  return { app, store, hub, recheckDomains };
+  return { app, db, store, hub, files, recheckDomains, housekeep };
 }

@@ -1,12 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { normalizeDomain } from './domain.ts';
-import { Bucket } from './limiter.ts';
+import { Limiter } from './limiter.ts';
 import type { ClientMessage, EndReason, HistoryEntry, IceServer, ServerMessage } from './protocol.ts';
 import type { Session, Store } from './store.ts';
 
 /** One open socket. The hub never sees the WebSocket itself, only this. */
 export type Conn = {
   readonly session: Session;
+  /** Someone is looking at this device right now. */
+  visible: boolean;
   send(msg: ServerMessage): void;
   close(code: number, reason: string): void;
 };
@@ -34,9 +36,18 @@ type Call = {
   ringTimer?: NodeJS.Timeout;
 };
 
+/** Reaches devices that have no socket open, through push notifications. */
+export type Pager = {
+  canReach(domain: string): boolean;
+  ring(call: { id: string; from: string; to: string; video: boolean }): void;
+  /** Stopped ringing. `missed` unless it was answered or declined. */
+  stop(call: { id: string; from: string; to: string }, missed: boolean): void;
+};
+
 export type HubOptions = {
   store: Store;
   ice: (callId: string) => IceServer[];
+  pager?: Pager;
   ringMs?: number;
   /** How long a party may be gone before the call is dropped. */
   graceMs?: number;
@@ -61,11 +72,13 @@ export class Hub {
   #calls = new Map<string, Call>();
   /** Domain → the call it is in, ringing included. */
   #busy = new Map<string, Call>();
-  #dialLimits = new Map<string, Bucket>();
+  #dialLimit = new Limiter(15, 0.2);
+  #pager: Pager | undefined;
 
   constructor(opts: HubOptions) {
     this.#store = opts.store;
     this.#ice = opts.ice;
+    this.#pager = opts.pager;
     this.#ringMs = opts.ringMs ?? 45_000;
     this.#graceMs = opts.graceMs ?? 20_000;
   }
@@ -98,7 +111,7 @@ export class Hub {
       party.conn = null;
       if (clean) return this.#finish(call, call.answerer ? 'ended' : 'cancelled', party);
       party.graceTimer = setTimeout(() => this.#finish(call, 'lost', party), this.#graceMs);
-    } else if (!call.answerer && call.callee === domain && !set.size && clean) {
+    } else if (!call.answerer && call.callee === domain && !set.size && clean && !this.#pager?.canReach(domain)) {
       // The last ringing device went away.
       this.#finish(call, 'no-answer', null);
     }
@@ -119,8 +132,18 @@ export class Hub {
     }
   }
 
+  /** Send to every open device of a domain. */
+  tell(domain: string, msg: ServerMessage) {
+    for (const conn of this.#conns.get(domain) ?? []) conn.send(msg);
+  }
+
   notifyChanged(domain: string) {
-    for (const conn of this.#conns.get(domain) ?? []) conn.send({ t: 'changed' });
+    this.tell(domain, { t: 'changed' });
+  }
+
+  /** Sessions with someone looking at them, which don't need a push notification. */
+  watching(domain: string) {
+    return new Set([...(this.#conns.get(domain) ?? [])].filter((c) => c.visible).map((c) => c.session.id));
   }
 
   shutdown() {
@@ -130,7 +153,7 @@ export class Hub {
 
   /** Drop idle rate-limit buckets. */
   prune() {
-    for (const [domain, bucket] of this.#dialLimits) if (bucket.full) this.#dialLimits.delete(domain);
+    this.#dialLimit.prune();
   }
 
   // --- Messages ------------------------------------------------------------------
@@ -142,6 +165,7 @@ export class Hub {
       case 'hangup': return this.#hangup(conn, msg.callId);
       case 'signal': return this.#signal(conn, msg.callId, msg.data);
       case 'resume': return this.#resume(conn, msg.callId);
+      case 'visible': conn.visible = msg.visible; return;
       case 'pong': return;
     }
   }
@@ -153,9 +177,7 @@ export class Hub {
     const to = normalizeDomain(rawTo);
     if (!to || to === from) return refuse('invalid');
 
-    let limit = this.#dialLimits.get(from);
-    if (!limit) this.#dialLimits.set(from, (limit = new Bucket(15, 0.2)));
-    if (!limit.take()) return refuse('rate-limited');
+    if (!this.#dialLimit.take(from)) return refuse('rate-limited');
 
     const current = this.#busy.get(from);
     if (current) {
@@ -176,7 +198,7 @@ export class Hub {
     // Blocked, screened and offline all look the same to the caller.
     const blocked = this.#store.isBlocked(to, from);
     const screened = target.callPolicy === 'contacts' && !this.#store.isContact(to, from);
-    if (blocked || screened || !this.#conns.has(to)) {
+    if (blocked || screened || !(this.#conns.has(to) || this.#pager?.canReach(to))) {
       log(from, to, 'out', 'unavailable');
       if (!blocked) log(to, from, 'in', 'missed');
       return refuse('unavailable');
@@ -202,7 +224,8 @@ export class Hub {
     this.#busy.set(from, call);
     this.#busy.set(to, call);
     conn.send({ t: 'calling', ref, callId: call.id });
-    for (const device of this.#conns.get(to)!) device.send(this.#incoming(call));
+    this.tell(to, this.#incoming(call));
+    this.#pager?.ring({ id: call.id, from, to, video });
   }
 
   #accept(conn: Conn, callId: string) {
@@ -221,6 +244,7 @@ export class Hub {
     for (const device of this.#conns.get(call.callee) ?? []) {
       if (device !== conn) device.send({ t: 'ended', callId: call.id, ref: null, reason: 'answered-elsewhere' });
     }
+    this.#pager?.stop({ id: call.id, from: call.caller.domain, to: call.callee }, false);
     // The answerer first: it must be ready before the caller's offer arrives.
     conn.send(this.#accepted(call, call.answerer, ref));
     // If the caller's socket is down, its `resume` will deliver this instead.
@@ -306,6 +330,8 @@ export class Hub {
         if (device !== decliner) device.send(ended(reason === 'declined' ? 'answered-elsewhere' : 'cancelled'));
       }
     }
+
+    if (!call.answerer) this.#pager?.stop({ id: call.id, from: call.caller.domain, to: call.callee }, reason !== 'declined');
 
     const base = {
       video: call.video,
