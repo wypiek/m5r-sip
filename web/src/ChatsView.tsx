@@ -49,7 +49,7 @@ export function ChatsView({ path, phone, ...common }: Common & { path: string; p
     <main className="chats">
       <section className="chat-list" aria-label="Chats">
         <h1>Chats <button className="button small" onClick={() => setCreating(true)}><SquarePen size={18} /> New group</button></h1>
-        {state.list?.length === 0 && <p className="empty">No chats yet. To write to someone, enter their domain under Calls and choose Message.</p>}
+        {state.list?.length === 0 && <p className="empty">No chats yet. To write to someone, type their domain on the phone and choose Message.</p>}
         <ul>
           {state.list?.map((c) => (
             <li key={c.id}>

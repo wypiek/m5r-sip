@@ -114,6 +114,9 @@ export async function start() {
   };
 }
 
+/** The telephone, while there is a call on it. */
+export const CALL = ".telephone:not([data-phase='idle'])";
+
 export async function shot(page: Page, name: string) {
   if (SHOTS) await page.screenshot({ path: join(SHOTS, `${name}.png`) });
 }

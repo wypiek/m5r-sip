@@ -47,9 +47,6 @@ export type FromNative =
 const app = window.m5rNative;
 export const nativeApp = !app ? null : /M5R-Android\//.test(navigator.userAgent) ? 'android' : 'desktop';
 
-/** Both apps have their own look, set in desk/ and pocket/. */
-if (nativeApp) document.documentElement.classList.add('app', nativeApp);
-
 export const tellNative = (msg: ToNative) => app?.postMessage(JSON.stringify(msg));
 
 /** The apps send these as events on the window. Returns how to stop. */

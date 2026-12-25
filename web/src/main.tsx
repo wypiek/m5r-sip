@@ -3,21 +3,18 @@ import { StrictMode, useCallback, useEffect, useRef, useState, useSyncExternalSt
 import { createRoot } from 'react-dom/client';
 import type { Me } from '../../server/src/protocol.ts';
 import { api, ApiError } from './api.ts';
-import { CallScreen } from './CallScreen.tsx';
-import { Admin } from './Admin.tsx';
 import { Chats } from './chats.ts';
-import { ChatsView, summary, titleOf } from './ChatsView.tsx';
-import { Home } from './Home.tsx';
-import { Pocket } from './pocket/Pocket.tsx';
+import { summary, titleOf } from './ChatsView.tsx';
+import { useLook } from './look.ts';
 import { nativeApp, onNative, tellNative } from './native.ts';
 import { renewPush } from './notifications.ts';
 import { Phone } from './phone.ts';
+import './style.css';
 import { Desk, DeskSignIn } from './desk/Desk.tsx';
+import { Pocket } from './pocket/Pocket.tsx';
 import { go, usePath } from './router.ts';
-import { Shell } from './Shell.tsx';
 import { SignIn } from './SignIn.tsx';
 import { unlockSound } from './sounds.ts';
-import './style.css';
 
 const phone = new Phone();
 const chats = new Chats();
@@ -115,7 +112,7 @@ function App() {
     tellNative({ t: 'call', phase, callId, peer, name: peerName, video, ...card });
   }, [phase, callId, peer, peerName, video, card.muted, card.since]);
   useEffect(() => {
-    // Open panels lie on top of everything, and nobody could answer.
+    // An open picture lies on top of everything, and nobody could answer.
     if (phase !== 'idle') document.querySelectorAll<HTMLDialogElement>('dialog[open]').forEach((d) => d.close());
   }, [phase === 'idle']);
   useEffect(() => {
@@ -137,29 +134,11 @@ function App() {
     }
   }, [refresh]);
 
-  if (nativeApp) {
-    const App = nativeApp === 'desktop' ? Desk : Pocket;
-    return (
-      <>
-        {me === null && <DeskSignIn><SignIn onDone={() => void act(Promise.resolve())} calling={linked} /></DeskSignIn>}
-        {me && <App {...{ me, phone, chats, state, chatState, unread, path, act, nameOf, query, setQuery }} />}
-        {problem && <p className="toast" role="alert">{problem}</p>}
-      </>
-    );
-  }
+  const Look = useLook() === 'desk' ? Desk : Pocket;
   return (
     <>
-      {me === null && <SignIn onDone={() => void act(Promise.resolve())} calling={linked} />}
-      {me && (
-        <Shell me={me} online={state.online} unread={unread} path={path} act={act}>
-          {path.startsWith('/chats')
-            ? <ChatsView path={path} me={me} chats={chats} state={chatState} phone={phone} nameOf={nameOf} act={act} />
-            : path === '/admin' && me.admin
-              ? <Admin act={act} />
-              : <Home me={me} phone={phone} act={act} query={query} setQuery={setQuery} />}
-        </Shell>
-      )}
-      {me && <CallScreen state={state} phone={phone} nameOf={nameOf} />}
+      {me === null && <DeskSignIn><SignIn onDone={() => void act(Promise.resolve())} calling={linked} /></DeskSignIn>}
+      {me && <Look {...{ me, phone, chats, state, chatState, unread, path, act, nameOf, query, setQuery }} />}
       {problem && <p className="toast" role="alert">{problem}</p>}
     </>
   );

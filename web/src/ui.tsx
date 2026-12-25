@@ -1,21 +1,10 @@
 import { ArrowLeft, Check, Copy, X } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { look, useLook } from './look.ts';
 import { nativeApp, tellNative } from './native.ts';
 
 /** Run a change, reload, and report a problem. Resolves to whether it worked. */
 export type Act = (work: Promise<unknown>) => Promise<boolean>;
-
-/** The size of the one big domain on the screen. */
-export function useDisplaySize() {
-  const read = () => nativeApp === 'desktop' ? 72 : Math.round(Math.min(148, Math.max(56, innerWidth * 0.13), innerHeight * 0.24));
-  const [size, setSize] = useState(read);
-  useEffect(() => {
-    const update = () => setSize(read());
-    addEventListener('resize', update);
-    return () => removeEventListener('resize', update);
-  }, []);
-  return size;
-}
 
 export function CopyRow({ label, value }: { label: string; value: string }) {
   const [copied, setCopied] = useState(false);
@@ -36,58 +25,44 @@ export function CopyRow({ label, value }: { label: string; value: string }) {
   );
 }
 
-type PanelProps = { title: string; onClose(): void; children: ReactNode };
-
-/** A panel from the side, over the page. In the apps it is a page of the book instead. */
-export const Panel = nativeApp ? Leaf : SidePanel;
-
 const layers: { current: () => void }[] = [];
 /** Close whatever lies on top. False if nothing does. */
 export function closeTopLayer() {
   layers.at(-1)?.current();
   return layers.length > 0;
 }
-/** While `on`, Android's back button does this. */
+/** While `on`, a phone's back button does this. */
 export function useBack(close: () => void, on = true) {
   const latest = useRef(close);
   latest.current = close;
   useEffect(() => {
     if (!on) return;
     layers.push(latest);
-    return () => void layers.splice(layers.indexOf(latest), 1);
+    // How Chrome on Android offers its back gesture. Elsewhere, back changes the page as usual.
+    const watcher = !nativeApp && look() === 'pocket' && 'CloseWatcher' in window ? new CloseWatcher() : null;
+    if (watcher) watcher.onclose = () => latest.current();
+    return () => {
+      watcher?.destroy();
+      layers.splice(layers.indexOf(latest), 1);
+    };
   }, [on]);
 }
 
-function Leaf({ title, onClose, children }: PanelProps) {
+/** Settings and details: a page of its own, inside the book. */
+export function Panel({ title, onClose, children }: { title: string; onClose(): void; children: ReactNode }) {
+  const pocket = useLook() === 'pocket';
   const leaf = useRef<HTMLElement>(null);
   useEffect(() => leaf.current!.focus(), []);
   useBack(onClose);
   return (
     <section ref={leaf} className="panel" tabIndex={-1} aria-labelledby="panel-title" onKeyDown={(e) => e.key === 'Escape' && onClose()}>
       <header>
-        {nativeApp === 'android' && <button className="icon-button" onClick={onClose} aria-label="Back"><ArrowLeft size={24} /></button>}
+        {pocket && <button className="icon-button" onClick={onClose} aria-label="Back"><ArrowLeft size={24} /></button>}
         <h2 id="panel-title">{title}</h2>
-        {nativeApp !== 'android' && <button className="icon-button" onClick={onClose} aria-label="Close"><X size={20} /></button>}
+        {!pocket && <button className="icon-button" onClick={onClose} aria-label="Close"><X size={20} /></button>}
       </header>
       {children}
     </section>
-  );
-}
-
-function SidePanel({ title, onClose, children }: PanelProps) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    // Strict mode runs this twice in development.
-    if (!dialog.current!.open) dialog.current!.showModal();
-  }, []);
-  return (
-    <dialog ref={dialog} className="panel" onClose={onClose} aria-labelledby="panel-title">
-      <header>
-        <h2 id="panel-title">{title}</h2>
-        <button className="icon-button" onClick={() => dialog.current!.close()} aria-label="Close"><X size={22} /></button>
-      </header>
-      {children}
-    </dialog>
   );
 }
 
@@ -112,4 +87,10 @@ export function when(ms: number) {
   if (date.toDateString() === now.toDateString()) return date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
   const recent = now.getTime() - ms < 6 * 86_400_000;
   return date.toLocaleDateString([], recent ? { weekday: 'short' } : { day: 'numeric', month: 'short' });
+}
+
+export function duration(seconds: number) {
+  const [h, m, s] = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, Math.floor(seconds) % 60];
+  const two = (n: number) => String(n).padStart(2, '0');
+  return h ? `${h}:${two(m)}:${two(s)}` : `${m}:${two(s)}`;
 }

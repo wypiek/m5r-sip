@@ -2,8 +2,8 @@ import { useCallback, useEffect, useState } from 'react';
 import type { Claim } from '../../server/src/protocol.ts';
 import { api, ApiError } from './api.ts';
 import { DomainField } from './FitDomain.tsx';
-import { CopyRow, useDisplaySize } from './ui.tsx';
-import { Logo } from './Logo.tsx';
+import { look } from './look.ts';
+import { CopyRow } from './ui.tsx';
 
 const SAVED = 'm5r-claim';
 const CHECK_EVERY = 10_000;
@@ -33,8 +33,7 @@ export function SignIn({ onDone, calling }: { onDone(): void; calling: string })
   };
 
   return (
-    <div className="page sign-in">
-      <header className="bar"><Logo /></header>
+    <div className="page">
       {claim ? (
         <Prove claim={claim} onDone={done} onBack={() => keep(null)} />
       ) : linking ? (
@@ -53,7 +52,6 @@ function Choose({ onClaim, onLink, calling }: { onClaim(c: Claim): void; onLink(
   useEffect(() => void api.info().then((i) => setInviteOnly(i.inviteOnly), () => {}), []);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const size = useDisplaySize();
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -73,7 +71,7 @@ function Choose({ onClaim, onLink, calling }: { onClaim(c: Claim): void; onLink(
       <form onSubmit={submit}>
         {calling && <p className="lead">To reach <b>{calling}</b>, sign in with a domain of your own.</p>}
         <h1 className="ask">Which domain should people call you on?</h1>
-        <DomainField label="Your domain" value={domain} onChange={setDomain} max={size} autoFocus />
+        <DomainField label="Your domain" value={domain} onChange={setDomain} max={look() === 'desk' ? 72 : 56} autoFocus />
         {inviteOnly && (
           <label className="field">
             Invite code

@@ -5,7 +5,7 @@ domain or subdomain you own: prove it with one DNS record, and people can reach
 you at `alice.com`.
 
 - **`server/`**: Node + SQLite. Accounts, DNS checks, messages, push notifications, and the signalling that sets up calls.
-- **`web/`**: React client.
+- **`web/`**: React client, for browsers and inside the apps. A telephone next to an address book on computers (`desk/`), one at a time on phones (`pocket/`).
 - **`apps/desktop`**: Electron app for Windows, macOS and Linux. **`apps/android`**: Kotlin app.
 - **coturn**: relays media when two people's networks can't connect directly.
 

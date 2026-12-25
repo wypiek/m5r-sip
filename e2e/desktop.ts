@@ -8,7 +8,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { _electron } from 'playwright';
-import { button, hears, listenIn, run, shot, start, step } from './setup.ts';
+import { CALL, button, hears, listenIn, run, shot, start, step } from './setup.ts';
 
 const { person, signUp, finish, errors, url } = await start();
 const appDir = join(import.meta.dirname, '../apps/desktop');
@@ -66,7 +66,9 @@ try {
   await alice.getByLabel('Domain to call').fill(B);
   await button(alice, 'Video call').click();
   await until('card shown', cardVisible);
-  const card = electron.windows().find((w: any) => w.url().endsWith('card.html'))!;
+  const findCard = () => electron.windows().find((w: any) => w.url().endsWith('card.html'));
+  await until('card loaded', async () => !!findCard()); // Playwright hears of new windows a little later.
+  const card = findCard()!;
   await card.getByText('Incoming video call').waitFor();
   assert.equal(await card.locator('h1').textContent(), A);
   await hears(bob);
@@ -88,11 +90,11 @@ try {
   step('a voice call can stay on the card');
   await close();
   await until('window hidden', async () => !(await visible()));
-  await alice.locator('.call-screen').waitFor({ state: 'detached' });
+  await alice.locator(CALL).waitFor({ state: 'detached' });
   await button(alice, 'Call').click();
   await until('card shown', cardVisible);
   await button(card, 'Answer').click();
-  await alice.locator('.call-screen.live').waitFor();
+  await alice.locator('.telephone.live').waitFor();
   await card.getByText(/^0:0[1-9]$/).waitFor();
   await button(card, 'Mute').click();
   await button(card, 'Unmute').waitFor();
@@ -108,7 +110,7 @@ try {
   step('an unanswered call goes away again');
   await close();
   await until('window hidden', async () => !(await visible()));
-  await alice.locator('.call-screen').waitFor({ state: 'detached' });
+  await alice.locator(CALL).waitFor({ state: 'detached' });
   await button(alice, 'Call').click();
   await until('card shown', cardVisible);
   await button(alice, 'Cancel').click();
@@ -116,7 +118,7 @@ try {
   assert.equal(await visible(), false);
 
   step('a message notifies, and the notification opens the chat');
-  await alice.locator('.call-screen').waitFor({ state: 'detached' });
+  await alice.locator(CALL).waitFor({ state: 'detached' });
   await button(alice, 'Message').first().click();
   await alice.getByLabel('Message', { exact: true }).fill('Look at https://example.com/x');
   await alice.keyboard.press('Enter');

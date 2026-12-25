@@ -1,18 +1,19 @@
 /*
- * The apps: a black telephone and a paper address book. On a computer they lie
- * next to each other, with the window as the desk. What differs on Android is in
- * pocket/pocket.css. The phone turns yellow when it rings and green
- * while you talk, like everywhere else in M5R.
+ * M5R in the apps and in a browser: a black telephone and a paper address book.
+ * On a computer they lie next to each other, with the window as the desk. What
+ * differs on a phone is in pocket/pocket.css. The telephone turns yellow when it
+ * rings and green while you talk.
  */
-html.app { --body: #0b0d08; --bar: 2.75rem; background: var(--body); user-select: none; overflow: hidden; }
-html.desktop { font-size: 93.75%; }
-.desktop button, .desktop a { cursor: default; }
-.app .bubble, .app .record dd, .app .code { user-select: text; }
-.app .bubble a { cursor: pointer; }
-.desktop ::-webkit-scrollbar { width: 0.75rem; }
-.desktop ::-webkit-scrollbar-thumb { border: 4px solid transparent; border-radius: 1rem; background: var(--quiet) padding-box; }
+html { --body: #0b0d08; --bar: 0.75rem; background: var(--body); user-select: none; overflow: hidden; }
+html.native { --bar: 2.75rem; } /* The app has no title bar of its own, so this is where to grab the window. */
+html.on-desk { font-size: clamp(93.75%, 0.6rem + 0.4vw, 112.5%); }
+.on-desk button, .on-desk a { cursor: default; }
+.bubble, .record dd, .code { user-select: text; }
+.bubble a { cursor: pointer; }
+.on-desk ::-webkit-scrollbar { width: 0.75rem; }
+.on-desk ::-webkit-scrollbar-thumb { border: 4px solid transparent; border-radius: 1rem; background: var(--quiet) padding-box; }
 
-.desk { height: 100vh; display: grid; grid-template: var(--bar) minmax(0, 1fr) 0.75rem / 22rem minmax(0, 1fr) 2.75rem; background: var(--body); -webkit-app-region: drag; }
+.desk { height: 100dvh; display: grid; grid-template: var(--bar) minmax(0, 1fr) 0.75rem / clamp(22rem, 27vw, 30rem) minmax(0, 1fr) 2.75rem; background: var(--body); -webkit-app-region: drag; }
 .desk button, .desk a, .desk input, .desk .sheet { -webkit-app-region: no-drag; }
 
 /* --- The telephone --- */
@@ -44,7 +45,7 @@ html.desktop { font-size: 93.75%; }
 .telephone .fit:has(input) { border-color: var(--line); }
 .telephone .fit:has(input:focus) { border-color: var(--glyph); }
 .telephone input.fit-text { caret-color: var(--glyph); user-select: text; }
-.telephone .call-status { font-size: 1.125rem; min-height: 1.7em; }
+.telephone .call-status { font-weight: 500; font-variant-numeric: tabular-nums; font-size: 1.125rem; min-height: 1.7em; }
 
 .keys { display: grid; grid-template-columns: 1fr 1fr; gap: 0.6rem; margin-top: 1.25rem; }
 .key {
@@ -66,12 +67,13 @@ html.desktop { font-size: 93.75%; }
 
 /* The picture sits where the handset was, or fills the window. */
 .window { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: center; position: relative; }
-.telephone .remote { position: static; height: auto; display: none; border-radius: 0.5rem; background: #000; }
+.remote { width: 100%; object-fit: contain; display: none; border-radius: 0.5rem; background: #000; }
 .telephone.video .remote { display: block; }
-.telephone .self-view { right: 0; bottom: 0.5rem; width: 6rem; border-radius: 0.4rem; }
+.self-view.mirrored { transform: scaleX(-1); }
+.telephone .self-view { position: absolute; background: #0b0d08; right: 0; bottom: 0.5rem; width: 6rem; border-radius: 0.4rem; }
 .telephone.wide { position: fixed; inset: 0; z-index: 5; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-content: end; align-items: end; gap: 0 2rem; }
 .wide .window { position: absolute; inset: 0; }
-.wide .remote { height: 100%; border-radius: 0; background: none; }
+.wide .remote { position: absolute; inset: 0; height: 100%; border-radius: 0; background: none; }
 .telephone.wide .self-view { right: 1.5rem; top: var(--bar); bottom: auto; width: 13rem; }
 .wide .caller { position: relative; width: fit-content; max-width: 100%; min-width: 15rem; padding: 0.5rem 1rem; border-radius: 0.6rem; background: rgb(11 13 8 / 0.7); }
 .wide .caller .who:not(:empty) { min-height: 0; }
@@ -83,6 +85,8 @@ html.desktop { font-size: 93.75%; }
 /* --- The book --- */
 .sheet { grid-area: 2 / 2; position: relative; display: flex; flex-direction: column; overflow: hidden; border-radius: 0.75rem 0 0.75rem 0.75rem; background: var(--paper); }
 @media (prefers-color-scheme: dark) { .sheet { --paper: #1b1f16; --raised: #262b20; } }
+.signed-out .handset { flex: 0 1 17rem; margin: auto 0 0; }
+.name { margin: 1.5rem 0 auto; text-align: center; font-size: 2rem; font-weight: 800; font-stretch: 125%; }
 .sheet > .warning { margin: 0; max-width: none; border-radius: 0; }
 
 /* Cut-in index tabs, like on the edge of a real address book. */
@@ -96,8 +100,8 @@ html.desktop { font-size: 93.75%; }
 .tabs .badge { writing-mode: horizontal-tb; min-width: 1.4rem; height: 1.4rem; padding: 0 0.3rem; font-size: 0.875rem; }
 
 .book { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.book > header, .app .panel header { display: flex; align-items: center; justify-content: space-between; padding: 1.25rem 2rem 0.75rem; }
-.book h1, .app .chat-list h1, .app .panel header h2 { margin: 0; font-size: 1.625rem; font-weight: 750; font-stretch: 118%; line-height: 1.3; letter-spacing: -0.01em; }
+.book > header, .panel header { display: flex; align-items: center; justify-content: space-between; padding: 1.25rem 2rem 0.75rem; }
+.book h1, .chat-list h1, .panel header h2 { margin: 0; font-size: 1.625rem; font-weight: 750; font-stretch: 118%; line-height: 1.3; letter-spacing: -0.01em; }
 .pages { flex: 1; min-height: 0; overflow-y: auto; padding: 0 1.25rem 1.5rem 2rem; }
 .letter { display: grid; grid-template-columns: 3.5rem minmax(0, 1fr); padding: 0.5rem 0; border-top: 1px solid var(--line); }
 .letter h2 { font-size: 2.25rem; font-weight: 800; font-stretch: 125%; line-height: 2.25rem; }
@@ -118,8 +122,13 @@ li + li > .listing { margin-top: 1px; }
 .listing[aria-pressed='true'] i { filter: invert(1); }
 .card { display: flex; align-items: center; gap: 1rem; padding: 0.75rem 2rem; border-top: 1px solid var(--line); }
 .card input { flex: 1; min-width: 6rem; min-height: 2.5rem; padding: 0 0.75rem; border: 1.5px solid var(--quiet); border-radius: 0.5rem; background: var(--raised); user-select: text; }
-.app .button { min-height: 2.75rem; padding: 0 1.1rem; font-size: 1rem; border-width: 1.5px; border-radius: 0.5rem; white-space: nowrap; }
-.app .button.small { min-height: 2.5rem; }
+.button { min-height: 2.75rem; padding: 0 1.1rem; font-size: 1rem; border-width: 1.5px; border-radius: 0.5rem; white-space: nowrap; }
+.button.small { min-height: 2.5rem; }
+
+.menu { inset: auto; margin: 0; min-width: 12rem; padding: 0.35rem; border: 1px solid var(--line); border-radius: 0.6rem; background: var(--raised); color: var(--ink); box-shadow: 0 0.5rem 1.5rem rgb(0 0 0 / 0.25); }
+.menu button { display: block; width: 100%; min-height: 2.1rem; padding: 0 0.75rem; border: 0; border-radius: 0.35rem; background: none; text-align: left; }
+.menu button:is(:hover, :focus-visible) { background: var(--ink); color: var(--paper); outline: none; }
+.menu hr { margin: 0.35rem 0; border: 0; border-top: 1px solid var(--line); }
 
 .desk .chats { border: 0; grid-template-columns: 16rem minmax(0, 1fr); }
 .desk .chat-list { padding: 1.25rem 0.75rem; }
@@ -130,25 +139,24 @@ li + li > .listing { margin-top: 1px; }
 .desk .chat-list li a[aria-current] :is(.chat-last, time) { color: inherit; opacity: 0.8; }
 .desk .conversation > header { padding-right: 0.75rem; }
 .desk .scroller { padding-right: 0.75rem; }
-.app .bubble { padding: 0.4rem 0.75rem; border-radius: 0.5rem; }
+.bubble { padding: 0.4rem 0.75rem; border-radius: 0.5rem; }
 .desk .composer { padding: 0.75rem; }
 
 /* Settings and details are pages of the book: headings left, choices right. */
-.app .panel { position: absolute; inset: 0; z-index: 1; width: auto; height: auto; padding: 0 0 1.5rem; background: var(--paper); outline: none; }
-.app .panel header { position: sticky; top: 0; z-index: 1; min-height: 0; background: var(--paper); }
-.app .panel section { display: grid; grid-template-columns: 9rem minmax(0, 30rem); gap: 0 2rem; margin: 0 2rem; padding: 1.1rem 0; }
-.app .panel section > * { grid-column: 2; justify-self: start; max-width: 100%; }
-.app .panel section > h3 { grid-column: 1; grid-row: 1 / span 20; }
-.app .panel section > :is(.plain, .record, .inline, .field) { justify-self: stretch; }
-.app .panel .record { background: var(--raised); }
-.app .panel .inline input { background: var(--raised); }
-.app .panel section.row-links { display: flex; }
-.app .admin { overflow-y: auto; max-width: none; padding: 0 2rem; }
+.panel { position: absolute; inset: 0; z-index: 1; width: auto; height: auto; padding: 0 0 1.5rem; background: var(--paper); outline: none; }
+.panel header { position: sticky; top: 0; z-index: 1; min-height: 0; background: var(--paper); }
+.panel section { display: grid; grid-template-columns: 9rem minmax(0, 30rem); gap: 0 2rem; margin: 0 2rem; padding: 1.1rem 0; }
+.panel section > * { grid-column: 2; justify-self: start; max-width: 100%; }
+.panel section > h3 { grid-column: 1; grid-row: 1 / span 20; }
+.panel section > :is(.plain, .record, .inline, .field) { justify-self: stretch; }
+.panel .record { background: var(--raised); }
+.panel .inline input { background: var(--raised); }
+.panel section.row-links { display: flex; }
+.admin { overflow-y: auto; max-width: none; padding: 0 2rem; }
 
-.app .page { flex: 1; min-height: 0; overflow-y: auto; padding: 0 3rem 2rem; }
-.app .page .bar { display: none; }
+.page { flex: 1; min-height: 0; overflow-y: auto; padding: 0 3rem 2rem; }
 .desk .hero { padding-top: 14vh; }
 .signed-out .sheet { grid-column: 2 / -1; margin-right: 0.75rem; border-radius: 0.75rem; }
 
-.desktop .toast { left: calc(50% + 11rem); top: 3.5rem; }
+.on-desk :is(.toast, .hint) { left: calc(50% + 11rem); top: 3.5rem; }
 @media (prefers-reduced-motion: reduce) { .receiver, .dial { animation: none !important; } }

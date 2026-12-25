@@ -1,21 +1,28 @@
 import { ArrowDownLeft, ArrowUpRight, Settings as SettingsIcon, ShieldUser } from 'lucide-react';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from 'react';
 import type { HistoryEntry, Me } from '../../../server/src/protocol.ts';
 import { Admin } from '../Admin.tsx';
 import { api } from '../api.ts';
 import type { Chats, ChatsState } from '../chats.ts';
 import { ChatsView, dayName, sameDay, type Names } from '../ChatsView.tsx';
-import { duration, OUTCOME } from '../Home.tsx';
-import { contextMenu, nativeApp, type MenuItem } from '../native.ts';
+import { look } from '../look.ts';
+import { nativeApp, type MenuItem } from '../native.ts';
 import type { Phone, PhoneState } from '../phone.ts';
 import { go, linkTo } from '../router.ts';
 import { Settings } from '../Settings.tsx';
-import { ShareButton, type Act } from '../ui.tsx';
+import { canRing, onSoundChange } from '../sounds.ts';
+import { duration, ShareButton, type Act } from '../ui.tsx';
 import { Handset } from './Handset.tsx';
+import { openMenu } from './menu.ts';
 import { Telephone } from './Telephone.tsx';
 import './desk.css';
 
-/** The desktop app: a telephone, and lying next to it, the address book. */
+const OUTCOME: Record<HistoryEntry['outcome'], string> = {
+  answered: '', missed: 'Missed', declined: 'Declined', cancelled: 'Cancelled',
+  'no-answer': 'No answer', busy: 'Busy', unavailable: 'Unavailable',
+};
+
+/** On a computer: a telephone, and lying next to it, the address book. */
 export function Desk({ me, phone, chats, state, chatState, unread, path, act, nameOf, query, setQuery }: {
   me: Me;
   phone: Phone;
@@ -37,19 +44,14 @@ export function Desk({ me, phone, chats, state, chatState, unread, path, act, na
   };
   const book = { me, phone, act, chosen: query, choose };
   const tab = (to: string, label: ReactNode, name?: string) => (
-    <a {...linkTo(to)} draggable={false} aria-label={name} title={name} aria-current={(to === '/' ? path === '/' : path.startsWith(to)) ? 'page' : undefined}>{label}</a>
+    <a {...linkTo(to)} draggable={false} aria-label={name} title={name} aria-current={(to === '/' ? path === '/' || path === '/people' : path.startsWith(to)) ? 'page' : undefined}>{label}</a>
   );
 
   return (
     <div className="desk">
       <Telephone me={me} state={state} phone={phone} nameOf={nameOf} query={query} onType={(q) => { setTyped(true); setQuery(q); }} />
       <div className="sheet" id="sheet">
-        {me.releaseAt && (
-          <p className="warning">
-            The DNS record for {me.domain} is gone. Put it back before {new Date(me.releaseAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })} or
-            M5R will let go of the domain. You can find the record in Settings.
-          </p>
-        )}
+        <Notices me={me} />
         {path.startsWith('/chats') ? <ChatsView {...{ path, me, chats, phone, nameOf, act }} state={chatState} />
           : path === '/calls' ? <Calls {...book} nameOf={nameOf} />
             : path === '/settings' ? <Settings me={me} act={act} onClose={() => go('/')} />
@@ -68,10 +70,27 @@ export function Desk({ me, phone, chats, state, chatState, unread, path, act, na
   );
 }
 
+/** What someone has to know before anything else. */
+export function Notices({ me }: { me: Me }) {
+  // Browsers keep a page silent until it is first clicked. Say so, or the first call is missed.
+  const audible = useSyncExternalStore(onSoundChange, canRing);
+  return (
+    <>
+      {!nativeApp && !audible && <p className="hint">Click or tap anywhere once, so that M5R can ring out loud.</p>}
+      {me.releaseAt && (
+        <p className="warning">
+          The DNS record for {me.domain} is gone. Put it back before {new Date(me.releaseAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })} or
+          M5R will let go of the domain. You can find the record in Settings.
+        </p>
+      )}
+    </>
+  );
+}
+
 export function DeskSignIn({ children }: { children: ReactNode }) {
   return (
     <div className="desk signed-out">
-      <section className="telephone" data-phase="idle" aria-hidden="true"><Handset /></section>
+      <section className="telephone" data-phase="idle" aria-label="M5R"><Handset /><p className="name">M5R</p></section>
       <div className="sheet">{children}</div>
     </div>
   );
@@ -84,16 +103,17 @@ function Listing({ domain, children, book, video = false }: { domain: string; ch
   const { me, phone, act, chosen, choose } = book;
   const saved = me.contacts.some((c) => c.domain === domain);
   const blocked = me.blocks.includes(domain);
-  const more = async () => {
+  const more = async (e: MouseEvent) => {
+    e.preventDefault();
     choose(domain);
-    if (nativeApp === 'android') return;
+    if (look() === 'pocket') return;
     const items: MenuItem[] = [
       { id: 'call', label: 'Call' }, { id: 'video', label: 'Video call' }, { id: 'message', label: 'Message' }, { id: '' },
       { id: 'copy', label: 'Copy domain' }, { id: '' },
       saved ? { id: 'remove', label: 'Remove from book' } : { id: 'add', label: 'Add to book' },
       { id: 'block', label: blocked ? 'Unblock' : 'Block' },
     ];
-    switch (await contextMenu(items)) {
+    switch (await openMenu(items, e.clientX, e.clientY)) {
       case 'call': return phone.dial(domain, false);
       case 'video': return phone.dial(domain, true);
       case 'message': return go(`/chats/@${domain}`);
@@ -107,8 +127,8 @@ function Listing({ domain, children, book, video = false }: { domain: string; ch
     <li>
       <button
         className="listing" aria-pressed={chosen === domain}
-        onClick={() => choose(domain)} onDoubleClick={() => nativeApp === 'desktop' && phone.dial(domain, video)}
-        onContextMenu={(e) => { e.preventDefault(); void more(); }}
+        onClick={() => choose(domain)} onDoubleClick={() => look() === 'desk' && phone.dial(domain, video)}
+        onContextMenu={more}
       >
         {children}
       </button>
@@ -129,7 +149,7 @@ export function People({ filter, ...book }: Book & { filter: string }) {
     <main className="book">
       <header><h1>People</h1><ShareButton domain={me.domain} /></header>
       <div className="pages">
-        {!sorted.length && <p className="empty">Nobody in the book yet. Type a domain on the phone, then {nativeApp === 'android' ? 'choose Add to book' : 'add it below'}.</p>}
+        {!sorted.length && <p className="empty">Nobody in the book yet. Type a domain on the phone, then {look() === 'pocket' ? 'choose Add to book' : 'add it below'}.</p>}
         {[...letters].map(([letter, people]) => (
           <section key={letter} className="letter">
             <h2>{letter}</h2>

@@ -1,8 +1,9 @@
-// What the Android app shows, in a browser that pretends to be the app. The
-// real thing is tested in android.ts, which needs a phone or an emulator.
+// M5R on a phone: first in a browser that pretends to be the Android app, then
+// as a website. The real app is tested in android.ts, which needs a phone or an
+// emulator.
 import assert from 'node:assert/strict';
-import { devices, type Page } from 'playwright';
-import { button, run, shot as photo, start, step } from './setup.ts';
+import { devices, type Locator, type Page } from 'playwright';
+import { CALL, button, run, shot as photo, start, step } from './setup.ts';
 
 const { person, signUp, finish, errors, url } = await start();
 const { defaultBrowserType: _, ...pixel } = devices['Pixel 7']!;
@@ -24,6 +25,13 @@ const shot = async (page: Page, name: string) => {
   await page.waitForTimeout(250); // Things slide into place.
   await photo(page, name);
 };
+async function fits(page: Page, ...all: Locator[]) {
+  const { width, height } = page.viewportSize()!;
+  for (const el of all) {
+    const box = (await el.boundingBox())!;
+    assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= width && box.y + box.height <= height, `cut off: ${el}`);
+  }
+}
 const BLACK = '#0b0d08';
 const PAPER = process.env.DARK ? '#1b1f16' : '#eef1ec';
 
@@ -83,7 +91,7 @@ try {
   await bars(bob, '#ffc31f', '#ffc31f');
   await shot(bob, 'pocket-ringing');
   await button(bob, 'Answer').tap();
-  await alice.locator('.call-screen.live').waitFor();
+  await alice.locator('.telephone.live').waitFor();
   await bars(bob, '#0d5f3c', '#0d5f3c');
   await button(bob, 'Speaker').tap();
   assert.equal((await last(bob, 'speaker'))!.on, true);
@@ -96,7 +104,7 @@ try {
   await bob.locator('.bubble', { hasText: 'Writing while we talk' }).waitFor();
   await bars(bob, '#0d5f3c', PAPER);
   await shot(bob, 'pocket-tucked');
-  assert.equal(await alice.locator('.call-screen.live').count(), 1);
+  assert.equal(await alice.locator('.telephone.live').count(), 1);
   await bob.locator('.strip').tap();
   await button(bob, 'Options').tap();
   await bob.getByText('Safety code').waitFor();
@@ -113,7 +121,7 @@ try {
   await bars(bob, BLACK, BLACK);
   await shot(bob, 'pocket-video');
   await button(bob, 'Hang up').tap();
-  await alice.locator('.call-screen').waitFor({ state: 'detached' });
+  await alice.locator(CALL).waitFor({ state: 'detached' });
 
   step('calls and chats');
   await tab(bob, /Phone/).catch(() => back(bob)); // Still in the chat, which has no tabs.
@@ -136,13 +144,54 @@ try {
   step('with the keyboard open, what matters still fits');
   await tab(bob, /Phone/);
   await bob.setViewportSize({ width: 412, height: 400 });
-  for (const el of [bob.getByLabel('Domain to call'), button(bob, 'Call'), button(bob, 'Message')]) {
-    const box = (await el.boundingBox())!;
-    assert.ok(box.y >= 0 && box.y + box.height <= 400, 'cut off');
-  }
+  await bob.getByLabel('Domain to call').focus();
+  await fits(bob, bob.getByLabel('Domain to call'), button(bob, 'Call'), button(bob, 'Message'));
+  await bob.getByLabel('Domain to call').blur();
   await shot(bob, 'pocket-keyboard');
+
+  step('held sideways, everything still fits');
+  await bob.setViewportSize({ width: 844, height: 390 });
+  await fits(bob, bob.getByLabel('Domain to call'), button(bob, 'Call'), button(bob, 'Message'), bob.getByRole('link', { name: 'People' }));
+  await shot(bob, 'pocket-sideways');
+  step('as a website: the same, and going back closes a card first');
+  const carol = await person('carol', pixel);
+  await signUp(carol, `carol-${run}.test`);
+  await carol.getByLabel('Domain to call').fill(A);
+  await button(carol, 'Add to book').first().tap();
+  await carol.locator('.person').getByRole('button', { name: 'Add to book' }).tap();
+  await carol.locator('.person').waitFor({ state: 'detached' });
+  await tab(carol, /People/);
+  await carol.locator('.listing').tap();
+  await carol.locator('.person').waitFor();
+  await carol.keyboard.press('Escape'); // What Chrome makes of it on a computer.
+  await carol.locator('.person').waitFor({ state: 'detached' });
+  await carol.waitForFunction((c) => document.querySelector<HTMLMetaElement>('meta[name=theme-color]')!.content === c, PAPER);
+  await shot(carol, 'web-people');
+
+  step('a narrow window becomes a wide one in the middle of a call');
+  await alice.locator(CALL).waitFor({ state: 'detached' });
+  await alice.setViewportSize({ width: 500, height: 800 });
+  await alice.locator('.pocket').waitFor();
+  await shot(alice, 'web-narrow');
+  await carol.locator('.listing').tap();
+  await carol.locator('.person').getByRole('button', { name: 'Video call' }).tap();
+  await button(alice, 'Answer').click();
+  await alice.locator('.pocket .telephone.wide').waitFor();
+  await carol.setViewportSize({ width: 844, height: 390 });
+  await fits(carol, button(carol, 'Mute'), button(carol, 'Hang up'));
+  await shot(carol, 'web-sideways-video');
+  await button(alice, 'Stop camera').click();
+  await carol.locator('.telephone.live:not(.video)').waitFor();
+  await fits(carol, button(carol, 'Mute'), button(carol, 'Message'), button(carol, 'Hang up'), carol.locator('.call-status').first());
+  await shot(carol, 'web-sideways-voice');
+  await alice.setViewportSize({ width: 1280, height: 800 });
+  await alice.locator('.desk .telephone.wide').waitFor();
+  await alice.waitForFunction(() => (document.querySelector('.remote') as HTMLVideoElement).videoWidth > 0);
+  await shot(alice, 'web-wide');
+  await button(alice, 'Hang up').click();
+  await carol.locator(CALL).waitFor({ state: 'detached' });
   assert.deepEqual(errors, [], `errors in the browser console at ${url}`);
 } finally {
   await finish();
 }
-console.log('Android screens: all good.');
+console.log('On a phone: all good.');
