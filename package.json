@@ -1,0 +1,19 @@
+{
+  "name": "m5r",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.18" },
+  "workspaces": ["server", "web"],
+  "scripts": {
+    "dev:server": "npm run dev -w server",
+    "dev:web": "npm run dev -w web",
+    "build": "npm run build -w web",
+    "typecheck": "tsc -p server && tsc -p web && tsc -p e2e",
+    "test": "npm test -w server",
+    "e2e": "node e2e/call.ts"
+  },
+  "devDependencies": {
+    "playwright": "1.63.0",
+    "typescript": "^7.1.2"
+  }
+}

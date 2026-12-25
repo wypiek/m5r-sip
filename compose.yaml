@@ -1,0 +1,59 @@
+name: m5r
+
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    init: true
+    # Only Caddy on this machine can reach it.
+    ports: ["127.0.0.1:29828:29828"]
+    environment:
+      PUBLIC_ORIGIN: https://${M5R_HOST:-m5r.twitter.democrat}
+      TURN_URLS: turn:${M5R_HOST:-m5r.twitter.democrat}:3478?transport=udp,turn:${M5R_HOST:-m5r.twitter.democrat}:3478?transport=tcp
+      TURN_SECRET: ${TURN_SECRET:?Run ./setup.sh first}
+      DNS_SERVERS: ${DNS_SERVERS:-1.1.1.1,8.8.8.8,9.9.9.9}
+    volumes: ["data:/data"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  # Carries the (still encrypted) audio and video when two people's networks
+  # won't let them connect directly.
+  turn:
+    image: coturn/coturn:4.6
+    restart: unless-stopped
+    # Relaying needs a whole range of ports; publishing those through Docker's proxy is slow.
+    network_mode: host
+    command:
+      - --realm=${M5R_HOST:-m5r.twitter.democrat}
+      - --listening-port=3478
+      - --min-port=49152
+      - --max-port=49407
+      - --external-ip=${TURN_EXTERNAL_IP:-$$(detect-external-ip)}
+      - --use-auth-secret
+      - --static-auth-secret=${TURN_SECRET:?Run ./setup.sh first}
+      - --fingerprint
+      - --user-quota=16
+      - --total-quota=200
+      - --no-cli
+      - --no-tls
+      - --no-dtls
+      - --no-rfc5780
+      - --no-stun-backward-compatibility
+      - --response-origin-only-with-rfc5780
+      - --log-file=stdout
+      # Never relay into this machine or its local network.
+      - --no-multicast-peers
+      - --denied-peer-ip=0.0.0.0-0.255.255.255
+      - --denied-peer-ip=10.0.0.0-10.255.255.255
+      - --denied-peer-ip=100.64.0.0-100.127.255.255
+      - --denied-peer-ip=127.0.0.0-127.255.255.255
+      - --denied-peer-ip=169.254.0.0-169.254.255.255
+      - --denied-peer-ip=172.16.0.0-172.31.255.255
+      - --denied-peer-ip=192.168.0.0-192.168.255.255
+      - --denied-peer-ip=::1
+      - --denied-peer-ip=fc00::-fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff
+      - --denied-peer-ip=fe80::-febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff
+
+volumes:
+  data:
